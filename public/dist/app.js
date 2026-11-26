@@ -1,3 +1,4 @@
+import { accountKey } from './account-storage.js';
 import { safeMathML } from './mathml.js';
 import { postJson } from './export-client.js';
 import { documentParagraphs } from './doc-export.js';
@@ -12,7 +13,7 @@ function button(text, title, action) { const n = node('button', '', text); n.typ
 const storeKey = 'mathflow.document.v1';
 let doc = sample(), storageWarning = false;
 try {
-    const raw = localStorage.getItem(storeKey);
+    const raw = localStorage.getItem(accountKey(storeKey));
     if (raw) {
         const data = JSON.parse(raw);
         if (isDoc(data))
@@ -32,7 +33,7 @@ let previewMode = false, lastLatex = '', formulaValid = false;
 let active = null;
 const readOnly = () => previewMode || student.checked;
 function save() { try {
-    localStorage.setItem(storeKey, JSON.stringify(doc));
+    localStorage.setItem(accountKey(storeKey), JSON.stringify(doc));
     saveStatus.textContent = '✓ Сохранено локально';
 }
 catch {
@@ -289,11 +290,11 @@ document.addEventListener('keydown', e => { if (e.isComposing || !(e.ctrlKey || 
 else
     insertText('\\(x\\)', true); });
 try {
-    const incoming = sessionStorage.getItem('mathflow-incoming-latex');
+    const incoming = sessionStorage.getItem(accountKey('mathflow-incoming-latex'));
     if (incoming && incoming.length <= 8000 && doc.blocks.length < 500) {
         doc.blocks.push({ id: crypto.randomUUID(), kind: 'latex', text: incoming });
         save();
-        sessionStorage.removeItem('mathflow-incoming-latex');
+        sessionStorage.removeItem(accountKey('mathflow-incoming-latex'));
     }
 }
 catch { }

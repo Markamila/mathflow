@@ -1,3 +1,4 @@
+import {accountKey} from './account-storage.js';
 import {safeMathML} from './mathml.js';
 import {fitPhoto} from './photo.js';import {proposeRegions,orderedRegions,type Region} from './page-layout.js';import {postJson,exportDocument,download,type ExportParagraph} from './export-client.js';
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -6,9 +7,9 @@ const detect=get<HTMLButtonElement>('page-detect'),clear=get<HTMLButtonElement>(
 type Item={id:string;box:Region|null;kind:'math'|'text';value:string;done:boolean;error:string};
 let image:HTMLCanvasElement|null=null,items:Item[]=[],busy=false,cancel=false,active='',anchor:{x:number;y:number}|null=null,pointer:number|null=null,drag:Region|null=null;
 const storage='mathflow-page-draft-v1';
-function persist(){try{localStorage.setItem(storage,JSON.stringify({title:title.value,items:items.map(i=>({...i,box:null}))}));}catch{status.textContent='Не удалось сохранить черновик в браузере. Скачайте JSON.';}}
+function persist(){try{localStorage.setItem(accountKey(storage),JSON.stringify({title:title.value,items:items.map(i=>({...i,box:null}))}));}catch{status.textContent='Не удалось сохранить черновик в браузере. Скачайте JSON.';}}
 function readDraft(data:unknown){if(!data||typeof data!=='object')throw Error('Некорректный черновик.');const d=data as {title:unknown;items:unknown};if(typeof d.title!=='string'||d.title.length>200||!Array.isArray(d.items)||d.items.length>100)throw Error('Некорректный черновик.');const next:Item[]=d.items.map((v:unknown)=>{const i=v as Partial<Item>|null;if(!i||!['math','text'].includes(i.kind??'')||typeof i.value!=='string'||i.value.length>20000||(i.kind==='math'&&i.value.length>8000))throw Error('Некорректная область.');return {id:crypto.randomUUID(),box:null,kind:i.kind as Item['kind'],value:i.value,done:i.value.trim().length>0,error:''};});title.value=d.title;items=next;}
-try{const stored=localStorage.getItem(storage);if(stored)readDraft(JSON.parse(stored));}catch{status.textContent='Не удалось восстановить черновик.';}
+try{const stored=localStorage.getItem(accountKey(storage));if(stored)readDraft(JSON.parse(stored));}catch{status.textContent='Не удалось восстановить черновик.';}
 function newItem(box:Region|null,kind:Item['kind']='math'):Item{return {id:crypto.randomUUID(),box,kind,value:'',done:false,error:''};}
 function redraw(){if(!image)return;ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);ctx.save();ctx.lineWidth=Math.max(2,canvas.width/450);ctx.font=`bold ${Math.max(20,canvas.width/40)}px sans-serif`;for(const [index,item] of items.entries()){const b=item.box;if(!b)continue;ctx.strokeStyle=item.id===active?'#d92d20':'#5740d4';ctx.fillStyle=item.id===active?'#d92d20':'#5740d4';ctx.strokeRect(b.left,b.top,b.right-b.left,b.bottom-b.top);ctx.fillText(String(index+1),b.left,Math.max(25,b.top));}if(drag){ctx.strokeStyle='#008060';ctx.strokeRect(drag.left,drag.top,drag.right-drag.left,drag.bottom-drag.top);}ctx.restore();}
 function update(){detect.disabled=clear.disabled=busy||!image;run.disabled=busy||!items.some(i=>i.box&&!i.done);stop.disabled=!busy;title.disabled=busy;save.disabled=busy||!items.length;file.disabled=manual.disabled=busy;get<HTMLButtonElement>('page-backup').disabled=busy;get<HTMLInputElement>('page-import').disabled=busy;}

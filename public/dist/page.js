@@ -1,3 +1,4 @@
+import { accountKey } from './account-storage.js';
 import { safeMathML } from './mathml.js';
 import { fitPhoto } from './photo.js';
 import { proposeRegions, orderedRegions } from './page-layout.js';
@@ -8,7 +9,7 @@ const detect = get('page-detect'), clear = get('page-clear'), run = get('page-ru
 let image = null, items = [], busy = false, cancel = false, active = '', anchor = null, pointer = null, drag = null;
 const storage = 'mathflow-page-draft-v1';
 function persist() { try {
-    localStorage.setItem(storage, JSON.stringify({ title: title.value, items: items.map(i => ({ ...i, box: null })) }));
+    localStorage.setItem(accountKey(storage), JSON.stringify({ title: title.value, items: items.map(i => ({ ...i, box: null })) }));
 }
 catch {
     status.textContent = 'Не удалось сохранить черновик в браузере. Скачайте JSON.';
@@ -18,7 +19,7 @@ function readDraft(data) { if (!data || typeof data !== 'object')
     throw Error('Некорректный черновик.'); const next = d.items.map((v) => { const i = v; if (!i || !['math', 'text'].includes(i.kind ?? '') || typeof i.value !== 'string' || i.value.length > 20000 || (i.kind === 'math' && i.value.length > 8000))
     throw Error('Некорректная область.'); return { id: crypto.randomUUID(), box: null, kind: i.kind, value: i.value, done: i.value.trim().length > 0, error: '' }; }); title.value = d.title; items = next; }
 try {
-    const stored = localStorage.getItem(storage);
+    const stored = localStorage.getItem(accountKey(storage));
     if (stored)
         readDraft(JSON.parse(stored));
 }

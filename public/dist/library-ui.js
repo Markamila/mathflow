@@ -1,3 +1,4 @@
+import { accountKey } from './account-storage.js';
 import { postJson } from './export-client.js';
 import { safeMathML } from './mathml.js';
 import { LIBRARY_KEY, emptyLibrary, readLibrary, putEntry, historyEntry, filterEntries, addToQueue, validLatex } from './library.js';
@@ -18,7 +19,7 @@ export class FormulaLibrary {
     constructor(hooks) {
         this.hooks = hooks;
         try {
-            this.state = readLibrary(localStorage.getItem(LIBRARY_KEY));
+            this.state = readLibrary(localStorage.getItem(accountKey(LIBRARY_KEY)));
         }
         catch {
             this.storageOK = false;
@@ -55,7 +56,7 @@ export class FormulaLibrary {
     message(text) { this.status.textContent = text + (this.storageOK ? '' : ' (Локальное сохранение отключено.)'); }
     commit(next) { this.state = next; if (this.storageOK) {
         try {
-            localStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
+            localStorage.setItem(accountKey(LIBRARY_KEY), JSON.stringify(next));
         }
         catch {
             this.storageOK = false;

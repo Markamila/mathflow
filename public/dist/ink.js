@@ -1,3 +1,4 @@
+import { accountKey } from './account-storage.js';
 import { safeMathML } from './mathml.js';
 import { stabilizeStroke } from './stabilize.js';
 import { FormulaLibrary } from './library-ui.js';
@@ -54,8 +55,8 @@ function scheduleAuto() { cancelAuto(); if (mode !== 'ink' || !auto.checked || !
     return; timer = setTimeout(() => { timer = null; void request('recognize', true); }, Number(autoDelay.value)); }
 function pref(key, value) { try {
     if (value !== undefined)
-        localStorage.setItem('mathflow-ink-' + key, value);
-    return localStorage.getItem('mathflow-ink-' + key);
+        localStorage.setItem(accountKey('mathflow-ink-' + key), value);
+    return localStorage.getItem(accountKey('mathflow-ink-' + key));
 }
 catch {
     return null;
@@ -335,7 +336,7 @@ update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Локальный Python · CPU' : 'Не найден Python в .venv'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
 get('send-doc').onclick = () => { if (busy || !latex.value.trim())
     return; try {
-    sessionStorage.setItem('mathflow-incoming-latex', latex.value);
+    sessionStorage.setItem(accountKey('mathflow-incoming-latex'), latex.value);
     location.href = '/';
 }
 catch {

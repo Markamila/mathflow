@@ -1,3 +1,4 @@
+import {accountKey} from './account-storage.js';
 import {postJson} from './export-client.js';
 import {safeMathML} from './mathml.js';
 import {LIBRARY_KEY,emptyLibrary,readLibrary,putEntry,historyEntry,filterEntries,addToQueue,validLatex,type Entry,type LibraryState} from './library.js';
@@ -15,7 +16,7 @@ export class FormulaLibrary {
  private status=get('lib-status');
  private save=get<HTMLButtonElement>('lib-save');
  constructor(private hooks:{current:()=>string; load:(latex:string)=>boolean; queueChanged:()=>void; busy:()=>boolean}){
-  try{this.state=readLibrary(localStorage.getItem(LIBRARY_KEY));}catch{this.storageOK=false;this.message('Хранилище недоступно или повреждено. Изменения будут только в памяти; прежние данные не перезаписываются.');}
+  try{this.state=readLibrary(localStorage.getItem(accountKey(LIBRARY_KEY)));}catch{this.storageOK=false;this.message('Хранилище недоступно или повреждено. Изменения будут только в памяти; прежние данные не перезаписываются.');}
   this.save.onclick=()=>this.saveCurrent();this.search.oninput=()=>this.render();this.mode.onchange=()=>this.render();this.folders.onchange=()=>this.render();
   get('lib-new').onclick=()=>{this.resetSelection();this.message('Сохранится новая формула.');};
   get('lib-backup').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(this.state,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='mathflow-library.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);};
@@ -23,7 +24,7 @@ export class FormulaLibrary {
   this.render();
  }
  private message(text:string){this.status.textContent=text+(this.storageOK?'':' (Локальное сохранение отключено.)');}
- private commit(next:LibraryState){this.state=next;if(this.storageOK){try{localStorage.setItem(LIBRARY_KEY,JSON.stringify(next));}catch{this.storageOK=false;this.message('Не удалось записать библиотеку. Скачай резервную копию.');}}this.render();}
+ private commit(next:LibraryState){this.state=next;if(this.storageOK){try{localStorage.setItem(accountKey(LIBRARY_KEY),JSON.stringify(next));}catch{this.storageOK=false;this.message('Не удалось записать библиотеку. Скачай резервную копию.');}}this.render();}
  resetSelection(){this.selected=null;this.title.value='';this.folder.value='';this.save.textContent='Сохранить текущую формулу';}
  record(latex:string){this.resetSelection();try{const next=historyEntry(this.state,latex,crypto.randomUUID(),Date.now());if(next!==this.state)this.commit(next);}catch(e){this.message(String(e instanceof Error?e.message:e));}}
  private saveCurrent(){if(this.hooks.busy())return;const latex=this.hooks.current().trim();if(!validLatex(latex)){this.message('Нет формулы для сохранения или она слишком длинная.');return;}const old=this.state.entries.find(e=>e.id===this.selected);const now=Date.now();try{const entry:Entry={id:old?.id??crypto.randomUUID(),latex,title:this.title.value.trim(),folder:this.folder.value.trim(),favorite:old?.favorite??false,saved:true,createdAt:old?.createdAt??now,updatedAt:now};this.commit(putEntry(this.state,entry));this.selected=entry.id;this.save.textContent='Обновить сохранённую формулу';this.message('Формула сохранена.');}catch(e){this.message(e instanceof Error?e.message:String(e));}}

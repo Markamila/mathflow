@@ -1,3 +1,4 @@
+import {accountKey} from './account-storage.js';
 import {safeMathML} from './mathml.js';
 import {postJson} from './export-client.js';
 import {documentParagraphs} from './doc-export.js';
@@ -10,7 +11,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag:K,cls='',text=''):HTMLE
 function button(text:string,title:string,action:()=>void):HTMLButtonElement{const n=node('button','',text);n.type='button';n.title=title;n.setAttribute('aria-label',title);n.addEventListener('click',action);return n;}
 const storeKey='mathflow.document.v1';
 let doc:Doc=sample(), storageWarning=false;
-try{const raw=localStorage.getItem(storeKey);if(raw){const data:unknown=JSON.parse(raw);if(isDoc(data))doc=data;else storageWarning=true;}}catch{storageWarning=true;}
+try{const raw=localStorage.getItem(accountKey(storeKey));if(raw){const data:unknown=JSON.parse(raw);if(isDoc(data))doc=data;else storageWarning=true;}}catch{storageWarning=true;}
 const paper=el('paper'),blocks=el('blocks'),meta=el('meta'),outline=el('outline'),saveStatus=el('save-status');
 const student=el<HTMLInputElement>('student'),view=el<HTMLButtonElement>('view');
 const source=el<HTMLTextAreaElement>('source'),preview=el('preview'),status=el('status'),latex=el('latex'),ast=el('ast'),copy=el<HTMLButtonElement>('copy');
@@ -19,7 +20,7 @@ let previewMode=false, lastLatex='', formulaValid=false;
 type Field={key:string; kind:'text'|'math'|'latex'|'plain'; label:string; get:()=>string; set:(v:string)=>void};
 let active:{field:Field; host:HTMLElement; input:HTMLTextAreaElement}|null=null;
 const readOnly=()=>previewMode||student.checked;
-function save():void{try{localStorage.setItem(storeKey,JSON.stringify(doc));saveStatus.textContent='✓ Сохранено локально';}catch{saveStatus.textContent='Не удалось сохранить локально';}updateOutline();}
+function save():void{try{localStorage.setItem(accountKey(storeKey),JSON.stringify(doc));saveStatus.textContent='✓ Сохранено локально';}catch{saveStatus.textContent='Не удалось сохранить локально';}updateOutline();}
 function math(sourceText:string,display:boolean):HTMLElement{
   const holder=node(display?'div':'span',display?'math-block':'inline-math');
   if(!sourceText.trim()){holder.append(node('span','placeholder','Введите формулу'));return holder;}
@@ -104,7 +105,7 @@ insertBlock.addEventListener('click',()=>{if(formulaValid)add('math',source.valu
 student.addEventListener('change',draw);view.addEventListener('click',()=>{previewMode=!previewMode;draw();});
 el('new-doc').addEventListener('click',()=>{if(!window.confirm('Создать пустой документ вместо текущего? Текущий локальный документ будет заменён.'))return;closeEditor();doc={version:1,title:'Новый документ',topic:'',blocks:[]};student.checked=false;previewMode=false;save();draw();});
 document.addEventListener('keydown',e=>{if(e.isComposing||!(e.ctrlKey||e.metaKey)||e.code!=='KeyM'||readOnly())return;e.preventDefault();if(e.shiftKey)add('math');else insertText('\\(x\\)',true);});
-try{const incoming=sessionStorage.getItem('mathflow-incoming-latex');if(incoming&&incoming.length<=8000&&doc.blocks.length<500){doc.blocks.push({id:crypto.randomUUID(),kind:'latex',text:incoming});save();sessionStorage.removeItem('mathflow-incoming-latex');}}catch{}
+try{const incoming=sessionStorage.getItem(accountKey('mathflow-incoming-latex'));if(incoming&&incoming.length<=8000&&doc.blocks.length<500){doc.blocks.push({id:crypto.randomUUID(),kind:'latex',text:incoming});save();sessionStorage.removeItem(accountKey('mathflow-incoming-latex'));}}catch{}
 draw();updateFormula();if(storageWarning)saveStatus.textContent='Не удалось восстановить черновик; показан пример';
 
 const docWord=el<HTMLButtonElement>('doc-word');docWord.onclick=async()=>{closeEditor();docWord.disabled=true;try{await exportDocument(documentParagraphs(doc,student.checked));saveStatus.textContent='Документ Word подготовлен.';}catch(e){saveStatus.textContent=e instanceof Error?e.message:String(e);}finally{docWord.disabled=false;}};

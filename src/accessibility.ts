@@ -1,3 +1,4 @@
+import {accountKey} from './account-storage.js';
 export const sizes = ['normal','large','extra'] as const;
 export type Size = typeof sizes[number];
 export type InterfaceMode = 'standard' | 'simple';
@@ -35,9 +36,9 @@ export function initDisplay(){
   const description=document.querySelector<HTMLElement>('#mode-description');
   if(!size||!contrast||!mode)return;
   let raw:string|null=null,legacy:string|null=null;
-  try{raw=localStorage.getItem(INTERFACE_KEY);legacy=localStorage.getItem(DISPLAY_KEY);}catch{}
+  try{raw=localStorage.getItem(accountKey(INTERFACE_KEY));legacy=localStorage.getItem(accountKey(DISPLAY_KEY));}catch{}
   let settings=readInterface(raw,legacy);
-  const persist=()=>{try{localStorage.setItem(INTERFACE_KEY,JSON.stringify(settings));}catch{}};
+  const persist=()=>{try{localStorage.setItem(accountKey(INTERFACE_KEY),JSON.stringify(settings));}catch{}};
   const apply=(switching:boolean)=>{
     const profile=settings[settings.mode];
     mode.value=settings.mode;size.value=profile.size;contrast.checked=profile.contrast;

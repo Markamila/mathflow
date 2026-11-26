@@ -1,3 +1,4 @@
+import {accountKey} from './account-storage.js';
 import {safeMathML} from './mathml.js';
 import {stabilizeStroke} from './stabilize.js';
 import {FormulaLibrary} from './library-ui.js';
@@ -29,7 +30,7 @@ const autoDelay=get<HTMLSelectElement>('auto-delay');
 const locked=()=>busy&&!autoRunning;
 function cancelAuto(){if(timer!==null){clearTimeout(timer);timer=null;}}
 function scheduleAuto(){cancelAuto();if(mode!=='ink'||!auto.checked||!configured||pointer!==null||!activeStrokes().length||busy)return;timer=setTimeout(()=>{timer=null;void request('recognize',true);},Number(autoDelay.value));}
-function pref(key:string,value?:string){try{if(value!==undefined)localStorage.setItem('mathflow-ink-'+key,value);return localStorage.getItem('mathflow-ink-'+key);}catch{return null;}}
+function pref(key:string,value?:string){try{if(value!==undefined)localStorage.setItem(accountKey('mathflow-ink-'+key),value);return localStorage.getItem(accountKey('mathflow-ink-'+key));}catch{return null;}}
 function setTheme(dark:boolean){document.documentElement.dataset.theme=dark?'dark':'light';theme.setAttribute('aria-pressed',String(dark));theme.textContent=dark?'☀ Светлая тема':'☾ Тёмная тема';pref('theme',dark?'dark':'light');redraw();}
 theme.onclick=()=>setTheme(document.documentElement.dataset.theme!=='dark');
 expand.onclick=()=>{const wide=document.body.classList.toggle('wide');expand.setAttribute('aria-pressed',String(wide));expand.textContent=wide?'Свернуть холст':'⛶ Расширить холст';};
@@ -76,4 +77,4 @@ const smooth=get<HTMLInputElement>('smooth');smooth.checked=pref('smooth')==='tr
 const savedDelay=pref('delay');if(savedDelay&&['1600','3000','5000','8000'].includes(savedDelay))autoDelay.value=savedDelay;
 const savedWidth=Number(pref('thickness'));if(savedWidth>=2&&savedWidth<=12)thickness.value=String(savedWidth);get('thickness-value').textContent=thickness.value;auto.checked=pref('auto')==='true';setTheme(pref('theme')==='dark');update();fetch('/api/ink/status').then(r=>r.json()).then(r=>{configured=r.configured===true;get('connection').textContent=configured?'Локальный Python · CPU':'Не найден Python в .venv';update();}).catch(()=>{get('connection').textContent='Сервер недоступен';});
 
-get('send-doc').onclick=()=>{if(busy||!latex.value.trim())return;try{sessionStorage.setItem('mathflow-incoming-latex',latex.value);location.href='/';}catch{status.textContent='Не удалось передать формулу. Скопируйте LaTeX.';}};
+get('send-doc').onclick=()=>{if(busy||!latex.value.trim())return;try{sessionStorage.setItem(accountKey('mathflow-incoming-latex'),latex.value);location.href='/';}catch{status.textContent='Не удалось передать формулу. Скопируйте LaTeX.';}};

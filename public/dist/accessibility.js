@@ -1,3 +1,4 @@
+import { accountKey } from './account-storage.js';
 export const sizes = ['normal', 'large', 'extra'];
 export const DISPLAY_KEY = 'mathflow-display-v1';
 export const INTERFACE_KEY = 'mathflow-interface-v1';
@@ -45,13 +46,13 @@ export function initDisplay() {
         return;
     let raw = null, legacy = null;
     try {
-        raw = localStorage.getItem(INTERFACE_KEY);
-        legacy = localStorage.getItem(DISPLAY_KEY);
+        raw = localStorage.getItem(accountKey(INTERFACE_KEY));
+        legacy = localStorage.getItem(accountKey(DISPLAY_KEY));
     }
     catch { }
     let settings = readInterface(raw, legacy);
     const persist = () => { try {
-        localStorage.setItem(INTERFACE_KEY, JSON.stringify(settings));
+        localStorage.setItem(accountKey(INTERFACE_KEY), JSON.stringify(settings));
     }
     catch { } };
     const apply = (switching) => {
