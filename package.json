@@ -1,0 +1,9 @@
+{
+  "name": "mathflow-starter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start": "node server.mjs", "build": "tsc -p tsconfig.json", "test": "node --test tests/*.test.mjs"},
+  "devDependencies": {"typescript": "5.8.3"},
+  "engines": {"node": ">=20"}
+}
