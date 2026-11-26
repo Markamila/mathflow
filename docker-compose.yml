@@ -1,0 +1,12 @@
+services:
+  mathflow:
+    build: .
+    ports:
+      - "127.0.0.1:3000:10000"
+    environment:
+      MATHFLOW_PUBLIC_ORIGIN: http://localhost:3000
+      MATHFLOW_CPU_THREADS: "2"
+    volumes:
+      - mathflow-cache:/home/mathflow
+volumes:
+  mathflow-cache:

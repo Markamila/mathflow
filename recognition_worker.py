@@ -1,5 +1,6 @@
 """Local CPU recognition worker. JSON requests on stdin; tagged replies on stdout."""
 import json
+import os
 import io
 import base64
 import sys
@@ -56,7 +57,7 @@ def recognize(request):
     image = prepare_photo(request) if request.get('action') == 'recognize-photo' else rasterize(request)
     if model is None:
         from paddleocr import FormulaRecognition
-        model = FormulaRecognition(model_name='PP-FormulaNet-S',device='cpu',cpu_threads=4)
+        model = FormulaRecognition(model_name='PP-FormulaNet-S',device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))))
     start = perf_counter()
     with tempfile.TemporaryDirectory(prefix='mathflow-') as folder:
         path = Path(folder)/'formula.png'
@@ -84,7 +85,7 @@ def recognize_text(request):
     image=prepare_photo(request)
     if text_model is None or text_lang!=lang:
         text_model=None
-        text_model=PaddleOCR(lang=lang,device='cpu',cpu_threads=4,use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+        text_model=PaddleOCR(lang=lang,device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))),use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
         text_lang=lang
     with tempfile.TemporaryDirectory(prefix='mathflow-ocr-') as folder:
         path=Path(folder)/'text.png';image.save(path)
