@@ -9,6 +9,8 @@ from contextlib import redirect_stdout
 from time import perf_counter
 
 model = None
+text_model = None
+text_lang = None
 
 def rasterize(request):
     from PIL import Image, ImageDraw
@@ -75,6 +77,25 @@ def recognize(request):
         reply['mathml'] = None
     return reply
 
+def recognize_text(request):
+    global text_model, text_lang
+    from paddleocr import PaddleOCR
+    lang=request.get('lang','ru')
+    image=prepare_photo(request)
+    if text_model is None or text_lang!=lang:
+        text_model=None
+        text_model=PaddleOCR(lang=lang,device='cpu',cpu_threads=4,use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+        text_lang=lang
+    with tempfile.TemporaryDirectory(prefix='mathflow-ocr-') as folder:
+        path=Path(folder)/'text.png';image.save(path)
+        result=next(iter(text_model.predict(str(path))))
+        data=result.json
+        if callable(data):data=data()
+        if isinstance(data,str):data=json.loads(data)
+        texts=data.get('res',data).get('rec_texts',[])
+        if not texts:raise ValueError('Текст не распознан. Введите его вручную.')
+        return {'text':'\n'.join(str(t) for t in texts)}
+
 if __name__ == '__main__':
     for line in sys.stdin:
         request = {}
@@ -83,6 +104,11 @@ if __name__ == '__main__':
             with redirect_stdout(sys.stderr):
                 if request['action'] in ('recognize','recognize-photo'):
                     result=recognize(request)
+                elif request['action']=='recognize-text':
+                    result=recognize_text(request)
+                elif request['action']=='word-document':
+                    from word_export import docx_from_paragraphs
+                    result={'docx':base64.b64encode(docx_from_paragraphs(request['paragraphs'],preview)).decode('ascii')}
                 elif request['action']=='preview':
                     result={'mathml':preview(request['latex'])}
                 elif request['action']=='word':

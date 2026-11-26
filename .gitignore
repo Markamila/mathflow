@@ -1,9 +1,40 @@
+# Node.js
 node_modules/
-*.log
+npm-debug.log*
 
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Секретные данные
 .env
 .env.*
 !.env.example
 
-.venv/
-__pycache__/
+# Нейросети
+models/
+.paddlex/
+.paddleocr/
+.cache/
+*.pdparams
+*.pdmodel
+*.pdiparams
+*.safetensors
+*.onnx
+
+# Временные файлы
+temp/
+tmp/
+*.log
+formula.png
+
+# IDE
+.vscode/
+.idea/
+
+# Windows
+Thumbs.db
+Desktop.ini

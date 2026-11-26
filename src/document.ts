@@ -1,4 +1,4 @@
-export type TextKind = 'paragraph' | 'heading' | 'math';
+export type TextKind = 'paragraph' | 'heading' | 'math' | 'latex';
 export type Block = {id:string; kind:TextKind; text:string} | {id:string; kind:'task'; statement:string; hint:string; solution:string; answer:string};
 export type Doc = {version:1; title:string; topic:string; blocks:Block[]};
 export type Segment = {kind:'text'|'math'; text:string};
@@ -25,7 +25,7 @@ export function isDoc(value:unknown):value is Doc {
     const v=b as Record<string,unknown>;
     if(typeof v.id!=='string'||ids.has(v.id))return false;ids.add(v.id);
     if(v.kind==='task')return ['statement','hint','solution','answer'].every(k=>typeof v[k]==='string');
-    return ['paragraph','heading','math'].includes(String(v.kind))&&typeof v.text==='string';
+    return ['paragraph','heading','math','latex'].includes(String(v.kind))&&typeof v.text==='string';
   });
 }
 export function sample():Doc {return {version:1,title:'Квадратные уравнения',topic:'Алгебра · 8–9 класс',blocks:[

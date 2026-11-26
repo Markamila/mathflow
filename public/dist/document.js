@@ -36,7 +36,7 @@ export function isDoc(value) {
         ids.add(v.id);
         if (v.kind === 'task')
             return ['statement', 'hint', 'solution', 'answer'].every(k => typeof v[k] === 'string');
-        return ['paragraph', 'heading', 'math'].includes(String(v.kind)) && typeof v.text === 'string';
+        return ['paragraph', 'heading', 'math', 'latex'].includes(String(v.kind)) && typeof v.text === 'string';
     });
 }
 export function sample() {

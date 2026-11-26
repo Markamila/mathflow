@@ -1,3 +1,6 @@
+import { safeMathML } from './mathml.js';
+import { stabilizeStroke } from './stabilize.js';
+import { FormulaLibrary } from './library-ui.js';
 import { PhotoInput } from './photo.js';
 import { rectangle, selectStrokes } from './selection.js';
 const get = (id) => document.getElementById(id);
@@ -41,13 +44,14 @@ photoRemove.onclick = () => { if (!busy && !photo.selecting && !photo.loading)
 photoRecognize.onclick = () => void request('recognize-photo');
 let mathmlSource = '', mathmlValue = '';
 const auto = get('auto'), thickness = get('thickness'), theme = get('theme'), expand = get('expand'), copyWord = get('copy-word');
+const autoDelay = get('auto-delay');
 const locked = () => busy && !autoRunning;
 function cancelAuto() { if (timer !== null) {
     clearTimeout(timer);
     timer = null;
 } }
 function scheduleAuto() { cancelAuto(); if (mode !== 'ink' || !auto.checked || !configured || pointer !== null || !activeStrokes().length || busy)
-    return; timer = setTimeout(() => { timer = null; void request('recognize', true); }, 1600); }
+    return; timer = setTimeout(() => { timer = null; void request('recognize', true); }, Number(autoDelay.value)); }
 function pref(key, value) { try {
     if (value !== undefined)
         localStorage.setItem('mathflow-ink-' + key, value);
@@ -60,11 +64,13 @@ function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark'
 theme.onclick = () => setTheme(document.documentElement.dataset.theme !== 'dark');
 expand.onclick = () => { const wide = document.body.classList.toggle('wide'); expand.setAttribute('aria-pressed', String(wide)); expand.textContent = wide ? 'Свернуть холст' : '⛶ Расширить холст'; };
 thickness.oninput = () => { get('thickness-value').textContent = thickness.value; pref('thickness', thickness.value); };
+autoDelay.onchange = () => { pref('delay', autoDelay.value); scheduleAuto(); };
 auto.onchange = () => { pref('auto', String(auto.checked)); if (auto.checked)
     scheduleAuto();
 else
-    cancelAuto(); };
+    cancelAuto(); update(); };
 function update() {
+    get('auto-indicator').textContent = auto.checked ? '· Автораспознавание включено' : '';
     const photoMode = mode === 'photo';
     get('ink-panel').hidden = photoMode;
     get('photo-panel').hidden = !photoMode;
@@ -96,8 +102,9 @@ function update() {
     copy.disabled = busy || !latex.value.trim();
     word.disabled = busy || !configured || !latex.value.trim();
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
+    get('send-doc').disabled = busy || !latex.value.trim();
 }
-function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.theme === 'dark' ? '#dce2ff' : '#222c65'; ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
+function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#dce2ff' : '#222c65'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
     ctx.lineWidth = s.width ?? 4;
     const x = s.x[0], y = s.y[0];
     if (x === undefined || y === undefined)
@@ -115,8 +122,8 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
 } if (selection) {
     ctx.save();
     ctx.fillStyle = 'rgba(87,64,212,.08)';
-    ctx.strokeStyle = '#5740d4';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : '#5740d4';
+    ctx.lineWidth = 3;
     ctx.setLineDash([8, 5]);
     const { left, top, right, bottom } = selection;
     ctx.fillRect(left, top, right - left, bottom - top);
@@ -125,7 +132,7 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
 } }
 function snapshot() { history.push(strokes.map(s => ({ ...s, x: [...s.x], y: [...s.y] }))); if (history.length > 40)
     history.shift(); }
-function changed() { cancelAuto(); version++; mathmlValue = ''; mathmlSource = ''; preview.textContent = mode === 'photo' ? 'Выбери область и распознай фото.' : 'Рисунок изменён. Распознай формулу.'; latex.value = ''; status.textContent = ''; }
+function changed() { library.resetSelection(); cancelAuto(); version++; mathmlValue = ''; mathmlSource = ''; preview.textContent = mode === 'photo' ? 'Выбери область и распознай фото.' : 'Рисунок изменён. Распознай формулу.'; latex.value = ''; status.textContent = ''; }
 function coords(e) { const r = pad.getBoundingClientRect(); return { x: Math.max(0, Math.min(pad.width, (e.clientX - r.left) * pad.width / r.width)), y: Math.max(0, Math.min(pad.height, (e.clientY - r.top) * pad.height / r.height)) }; }
 function erase(x, y) { const distance = (ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); }; strokes = strokes.filter(s => !s.x.some((px, i) => distance(s.x[Math.max(0, i - 1)], s.y[Math.max(0, i - 1)], px, s.y[i]) < 17)); }
 pad.addEventListener('pointerdown', e => { if (locked() || pointer !== null || e.button !== 0)
@@ -160,7 +167,11 @@ pad.addEventListener('pointermove', e => { if (e.pointerId !== pointer)
 else
     erase(p.x, p.y); redraw(); update(); });
 function finish(e) { if (e.pointerId !== pointer)
-    return; pointer = null; current = null; if (anchor) {
+    return; pointer = null; if (current && get('smooth').checked) {
+    const index = strokes.indexOf(current);
+    if (index >= 0)
+        strokes[index] = stabilizeStroke(current);
+} current = null; if (anchor) {
     anchor = null;
     if (selection && (selection.right - selection.left < 5 || selection.bottom - selection.top < 5))
         selection = null;
@@ -185,21 +196,9 @@ undo.onclick = () => { if (pointer !== null)
     scheduleAuto();
 } };
 clear.onclick = () => { if (pointer !== null)
+    return; if (document.documentElement.dataset.interfaceMode === 'simple' && strokes.length && !confirm('Очистить весь рисунок? Действие можно отменить.'))
     return; snapshot(); strokes = []; selection = null; changed(); redraw(); update(); };
-const ns = 'http://www.w3.org/1998/Math/MathML';
-const allowed = new Set('math mrow mi mn mo mtext mspace mfrac msqrt mroot msup msub msubsup munderover munder mover mtable mtr mtd mfenced mstyle menclose mpadded mphantom mmultiscripts mprescripts none semantics'.split(' '));
-function showMath(xml) { const parsed = new DOMParser().parseFromString(xml, 'application/xml'); const root = parsed.documentElement; if (root.localName !== 'math' || root.namespaceURI !== ns || parsed.querySelector('parsererror'))
-    throw Error('Не удалось показать MathML.'); let nodes = 0; function clean(el, depth = 0) { if (depth > 100 || ++nodes > 10000)
-    throw Error('Слишком сложная формула.'); const target = document.createElementNS(ns, el.localName); for (const key of ['display', 'mathvariant', 'stretchy', 'fence', 'separator', 'accent', 'accentunder', 'columnalign', 'rowalign', 'open', 'close', 'separators', 'linethickness', 'notation']) {
-    const value = el.getAttribute(key);
-    if (value !== null && value.length < 100)
-        target.setAttribute(key, value);
-} for (const child of el.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE)
-        target.append(document.createTextNode(child.textContent || ''));
-    else if (child instanceof Element && child.namespaceURI === ns && allowed.has(child.localName))
-        target.append(clean(child, depth + 1));
-} return target; } const math = clean(root); math.setAttribute('display', 'block'); preview.replaceChildren(math); }
+function showMath(xml) { preview.replaceChildren(safeMathML(xml)); }
 async function request(action, automatic = false) {
     if (busy || !configured || pointer !== null || (action === 'recognize' && (mode !== 'ink' || !activeStrokes().length)) || (action === 'recognize-photo' && (mode !== 'photo' || !photo.hasImage || photo.loading || photo.selecting)))
         return;
@@ -217,8 +216,10 @@ async function request(action, automatic = false) {
             throw Error(data.error || 'Ошибка сервера.');
         if (requestedVersion !== version)
             return;
-        if (action !== 'preview')
+        if (action !== 'preview') {
             latex.value = data.latex;
+            library.record(latex.value);
+        }
         mathmlValue = '';
         mathmlSource = '';
         if (data.mathml) {
@@ -229,8 +230,10 @@ async function request(action, automatic = false) {
                 mathmlSource = latex.value;
             }
         }
-        else
+        else {
             preview.textContent = 'Предпросмотр недоступен. LaTeX можно исправить и скопировать.';
+            get('formula-options').open = true;
+        }
         status.textContent = action !== 'preview' ? `Распознано за ${data.seconds} сек. Проверь символы.` : 'Предпросмотр обновлён.';
     }
     catch (e) {
@@ -297,15 +300,31 @@ finally {
 word.onclick = () => void exportWord();
 wordAll.onclick = () => void exportWord(true);
 function renderCollection() { collectionList.replaceChildren(); collection.forEach((value, i) => { const li = document.createElement('li'); const text = document.createElement('code'); text.textContent = value; const actions = document.createElement('div'); actions.className = 'actions'; const edit = document.createElement('button'); edit.textContent = 'Загрузить в редактор'; edit.disabled = busy; edit.onclick = () => { if (busy)
-    return; cancelAuto(); mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; update(); }; const remove = document.createElement('button'); remove.textContent = 'Удалить'; remove.disabled = busy; remove.onclick = () => { if (busy)
-    return; collection.splice(i, 1); renderCollection(); update(); }; actions.append(edit, remove); li.append(text, actions); collectionList.append(li); }); if (!collection.length) {
+    return; library.resetSelection(); cancelAuto(); mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; get('formula-options').open = true; update(); }; const remove = document.createElement('button'); remove.textContent = 'Удалить'; remove.disabled = busy; remove.onclick = () => { if (busy)
+    return; library.queueRemove(i); }; actions.append(edit, remove); li.append(text, actions); collectionList.append(li); }); if (!collection.length) {
     const li = document.createElement('li');
     li.textContent = 'Пока нет формул.';
     collectionList.append(li);
 } }
 collect.onclick = () => { if (busy || !latex.value.trim() || collection.length >= 50)
-    return; collection.push(latex.value.trim()); renderCollection(); update(); collectionStatus.textContent = `Добавлено. Всего формул: ${collection.length}.`; };
+    return; if (library.queueAdd(latex.value))
+    collectionStatus.textContent = `Добавлено. Всего формул: ${collection.length}.`;
+else
+    collectionStatus.textContent = 'Не удалось добавить формулу. Проверь длину LaTeX.'; };
 renderCollection();
+const library = new FormulaLibrary({ current: () => latex.value, busy: () => busy || pointer !== null || photo.selecting, load: (value) => { if (busy || pointer !== null || photo.selecting)
+        return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; get('formula-options').open = true; update(); latex.scrollIntoView({ block: 'center' }); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
+collection = library.state.queue;
+renderCollection();
+document.addEventListener('mathflow-display-change', redraw);
+const resultStatus = get('result-status');
+new MutationObserver(() => { resultStatus.textContent = status.textContent; }).observe(status, { childList: true, characterData: true, subtree: true });
+const smooth = get('smooth');
+smooth.checked = pref('smooth') === 'true';
+smooth.onchange = () => { pref('smooth', String(smooth.checked)); };
+const savedDelay = pref('delay');
+if (savedDelay && ['1600', '3000', '5000', '8000'].includes(savedDelay))
+    autoDelay.value = savedDelay;
 const savedWidth = Number(pref('thickness'));
 if (savedWidth >= 2 && savedWidth <= 12)
     thickness.value = String(savedWidth);
@@ -314,4 +333,12 @@ auto.checked = pref('auto') === 'true';
 setTheme(pref('theme') === 'dark');
 update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Локальный Python · CPU' : 'Не найден Python в .venv'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
+get('send-doc').onclick = () => { if (busy || !latex.value.trim())
+    return; try {
+    sessionStorage.setItem('mathflow-incoming-latex', latex.value);
+    location.href = '/';
+}
+catch {
+    status.textContent = 'Не удалось передать формулу. Скопируйте LaTeX.';
+} };
 //# sourceMappingURL=ink.js.map

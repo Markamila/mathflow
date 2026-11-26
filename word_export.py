@@ -153,6 +153,10 @@ def docx_from_mathml_list(expressions):
         para = ET.SubElement(body,f'{{{W}}}p')
         mathpara=m('oMathPara',para)
         mathpara.append(equation)
+    return package_document(doc, body)
+
+
+def package_document(doc, body):
     sect=ET.SubElement(body,f'{{{W}}}sectPr')
     size=ET.SubElement(sect,f'{{{W}}}pgSz'); size.set(f'{{{W}}}w','11906'); size.set(f'{{{W}}}h','16838')
     content_types='''<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'''
@@ -163,3 +167,33 @@ def docx_from_mathml_list(expressions):
         z.writestr('_rels/.rels',rels)
         z.writestr('word/document.xml',ET.tostring(doc,encoding='utf-8',xml_declaration=True))
     return out.getvalue()
+
+
+
+def docx_from_paragraphs(paragraphs, latex_to_mathml):
+    """Mixed text and inline/display native equations; explicit order."""
+    doc=ET.Element(f'{{{W}}}document')
+    body=ET.SubElement(doc,f'{{{W}}}body')
+    def w(tag,parent,**attrs):
+        return ET.SubElement(parent,f'{{{W}}}{tag}',{f'{{{W}}}{k}':v for k,v in attrs.items()})
+    for index, paragraph in enumerate(paragraphs, 1):
+        para=w('p',body)
+        style=paragraph['style']
+        props=w('pPr',para)
+        w('spacing',props,after='160')
+        if style in ('title','formula'):w('jc',props,val='center')
+        if style in ('title','heading'):w('keepNext',props)
+        for part in paragraph['parts']:
+            if part['kind']=='math':
+                try: equation=convert_mathml(latex_to_mathml(part['value']))
+                except Exception as exc:raise ValueError(f'Абзац {index}: {exc}') from exc
+                if style=='formula':m('oMathPara',para).append(equation)
+                else:para.append(equation)
+            else:
+                r=w('r',para);rp=w('rPr',r)
+                if style in ('title','heading'):w('b',rp)
+                w('sz',rp,val={'title':'36','heading':'28'}.get(style,'24'))
+                for j,line in enumerate(part['value'].split('\n')):
+                    if j:w('br',r)
+                    t=w('t',r);t.set('{http://www.w3.org/XML/1998/namespace}space','preserve');t.text=line
+    return package_document(doc,body)

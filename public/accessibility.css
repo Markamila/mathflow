@@ -1,0 +1,80 @@
+/* Shared readable controls. The printable document keeps its own typography. */
+:root{font-size:18px;--ui-size:1rem;--hint-size:.94rem;--muted:#414b60;--border:#8a93a7}
+:root[data-display-size=large]{font-size:21px}
+:root[data-display-size=extra]{font-size:24px}
+body{font-size:var(--ui-size);line-height:1.55}
+button,input,textarea,select{font-size:inherit;line-height:1.4;max-width:100%}
+button,select,input:not([type=checkbox]):not([type=range]):not([type=file]){min-height:48px}
+button{min-width:48px;padding:10px 14px;white-space:normal;overflow-wrap:anywhere;border-color:#858fa5}
+button[aria-pressed=true]{border-width:2px;border-color:#5740d4;font-weight:700}
+button[aria-pressed=true]::before{content:'✓ ';font-weight:800}
+button:disabled{opacity:1;color:#697386;background:#eef0f4;border-color:#a3aaba;cursor:not-allowed}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[contenteditable]:focus-visible{outline:3px solid #184dc6!important;outline-offset:3px;box-shadow:none}
+input[type=checkbox]{width:24px;height:24px;flex:none;accent-color:#5740d4;vertical-align:middle}
+input[type=range]{min-height:48px;cursor:pointer}
+nav a,.top>a,.contrast-option{min-height:48px;display:inline-flex;align-items:center;gap:8px}
+.display-settings{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px;padding:12px clamp(12px,3vw,30px);background:#fff;border-bottom:1px solid #8a93a7;color:#20243a}
+.display-settings label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;font-weight:600;font-size:1rem}
+.display-settings select,#auto-delay{font:inherit;background:#fff;color:#20243a;border:1px solid #858fa5;border-radius:8px;padding:8px}
+.eyebrow,.hint,.heading span,.actions span,.info,#connection,.ink-settings label,.lib-save label,.lib-filters label,.photo-upload,.lib-item .actions button,.note,.muted,.switch,.bottom,#save-status,#status,details,.examples button,.examples code,kbd,pre{font-size:var(--hint-size)}
+.eyebrow,.hint,.heading span,.actions span,#connection,.intro p:not(.eyebrow),.muted,.placeholder{color:#414b60}
+textarea,.lib-save input,.lib-filters input,.lib-filters select{font-size:1rem;border-color:#858fa5}
+.tools,.actions,.ink-settings,.input-modes{gap:12px}
+.lib-item .actions button{padding:10px 12px}.lib-list{max-height:none}
+.preview{font-size:1rem;min-height:180px;justify-content:safe center}.preview math{font-size:2rem;flex:none}.collection li math{font-size:1.5rem}
+#pad{border:2px solid #858fa5;background-image:linear-gradient(#c9cdd9 1px,transparent 1px),linear-gradient(90deg,#c9cdd9 1px,transparent 1px)}
+#recognize,#photo-recognize,#word,#word-all{font-size:1rem;min-height:52px}
+#status,#collection-status,#lib-status{overflow-wrap:anywhere}
+.lib-save label,.lib-filters label{flex-basis:210px}
+/* Document editor: controls never require hover. */
+.top,.toolbar{position:static;flex-wrap:wrap}.top .grow,.toolbar .grow{min-width:0}
+.block-controls{opacity:1;flex-wrap:wrap;gap:6px}.block-controls button{font:inherit;padding:7px 10px}.tools{flex-wrap:wrap}
+.add-list button,#outline button{white-space:normal;overflow-wrap:anywhere;border:1px solid #858fa5}.right-heading{font-size:1.1rem}.examples button{flex-wrap:wrap}.line,.insert-actions,.bottom{flex-wrap:wrap;gap:8px}
+.editor-input{font-size:1rem}.paper{font-size:1rem}.paper h1{font-size:1.75rem}.paper h2{font-size:1.25rem}.topic,.task-label,.task-badge,.invalid,.placeholder{font-size:.94rem}.math-block,.formula-preview{font-size:1.5rem}
+@media(max-width:1200px){.layout{grid-template-columns:200px minmax(0,1fr) 280px}}
+@media(max-width:1000px){.layout{display:flex;flex-direction:column}.left{display:block;border-right:0}.right{order:0}.workspace{grid-template-columns:1fr}.left #outline{margin-bottom:12px}.left .add-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}}
+@media(min-width:1001px){:root[data-display-size=extra] .layout,:root[data-display-size=large] .layout{display:flex;flex-direction:column}:root[data-display-size=extra] .left,:root[data-display-size=large] .left{display:block}:root[data-display-size=extra] .workspace,:root[data-display-size=large] .workspace{grid-template-columns:1fr}}
+@media(max-width:600px){main{padding:12px}.card{padding:14px}.display-settings{gap:8px}.display-settings label{max-width:100%}.paper{padding:16px}.preview{padding:12px}.actions button{flex:1 1 180px}}
+html[data-theme=dark] .display-settings,html[data-theme=dark] .display-settings select,html[data-theme=dark] #auto-delay{background:#222532;color:#e8e9f3;border-color:#929bb2}
+html[data-theme=dark] :focus-visible{outline-color:#f6da75!important}
+html[data-theme=dark] button:disabled{color:#b2b8cc;background:#292d3d;border-color:#697389}
+html[data-theme=dark] #pad{background-image:linear-gradient(#454e67 1px,transparent 1px),linear-gradient(90deg,#454e67 1px,transparent 1px);border-color:#929bb2}
+/* Optional high contrast overrides both themes, but never alters exported content. */
+html[data-contrast=high]{--fg:#000;--bg:#fff;--action:#073995;--line:#000;--muted:#000;--border:#000;--accent:#073995}
+html[data-contrast=high][data-theme=dark]{--fg:#fff;--bg:#000;--action:#ffdf66;--line:#fff;--muted:#fff;--border:#fff}
+html[data-contrast=high] body,html[data-contrast=high] :is(header,aside,.card,.display-settings,.display-settings select,#auto-delay,.toolbar,.paper,.preview,.formula-preview,.note,.info,.active,.nav,.lib-item code,pre,.topic,.task-field,.task-badge,.block h2,.bottom,.editable,.live,.invalid,.photo-empty,.examples code,kbd){background:var(--bg);color:var(--fg);border-color:var(--line)}
+html[data-contrast=high] :is(.brand,.eyebrow,.hint,.heading span,.actions span,#status,#connection,.intro p:not(.eyebrow),.preview math,.muted,.placeholder,.task-label,#save-status,.accent,details){color:var(--fg)}
+html[data-contrast=high] :is(button,textarea,select,input:not([type=checkbox]):not([type=range])){color:var(--fg);background:var(--bg);border-color:var(--line)}
+html[data-contrast=high] :is(.primary,button[aria-pressed=true],.logo,.brand span){background:var(--action);color:var(--bg);border-color:var(--action)}
+html[data-contrast=high] button:disabled{background:var(--bg);color:var(--fg);border:2px dashed var(--line);opacity:.75}
+html[data-contrast=high] a{color:var(--action);text-decoration:underline}
+html[data-contrast=high] #pad{background-color:var(--bg);border-color:var(--line);background-image:none}
+html[data-contrast=high] #photo-pad{background:white;background-image:none}
+html[data-contrast=high] :focus-visible{outline-color:var(--action)!important}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media print{.display-settings{display:none!important}.paper{font-size:18px;color:#000!important;background:#fff!important}.paper h1{font-size:32px}.paper h2{font-size:22px}.math-block{font-size:22px}.topic,.task-label,.task-badge{font-size:13px}.layout{display:block!important}}
+/* v0.12: interface profiles, without changing document/ink data. */
+.mode-description{flex-basis:100%;margin:0;font-size:var(--hint-size);color:inherit}
+.mode-disclosure{margin:12px 0;color:inherit;font-size:inherit;min-width:0}
+.mode-disclosure>summary{cursor:pointer;min-height:48px;padding:10px 12px;border:1px solid currentColor;border-radius:8px;font-weight:600;overflow-wrap:anywhere}
+.mode-disclosure[open]>summary{margin-bottom:10px}
+:root[data-interface-mode=standard][data-display-size=normal]{font-size:16px}
+:root[data-interface-mode=standard][data-display-size=normal] :is(button,select,input:not([type=checkbox]):not([type=range]):not([type=file])){min-height:44px}
+:root[data-interface-mode=standard][data-display-size=normal] button{min-width:44px;padding:8px 12px}
+:root[data-interface-mode=standard] details[data-mode-disclosure]>summary{display:none}
+:root[data-interface-mode=simple] :is(.technical,.duplicate-tools){display:none!important}
+:root[data-interface-mode=simple] .workspace{grid-template-columns:minmax(0,1fr)}
+:root[data-interface-mode=simple] .result-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+:root[data-interface-mode=simple] :is(.result-main button,#recognize,#photo-recognize){min-height:60px;font-size:1.05rem}
+:root[data-interface-mode=simple] :is(#recognize,#photo-recognize){flex:1 1 100%}
+:root[data-interface-mode=simple] .preview math{font-size:2.2rem}
+:root[data-interface-mode=simple] .layout{display:flex;flex-direction:column}
+:root[data-interface-mode=simple] .left{display:block;border-right:0}
+:root[data-interface-mode=simple] .left .add-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
+:root[data-interface-mode=simple] .section-disclosure>summary{background:#fff;color:#20243a}
+:root[data-interface-mode=simple][data-theme=dark] .section-disclosure>summary{background:#222532;color:#e8e9f3}
+:root[data-interface-mode=simple][data-contrast=high] .section-disclosure>summary{background:var(--bg);color:var(--fg)}
+@media print{.mode-description,.mode-disclosure>summary{display:none!important}}
+:root[data-interface-mode=simple] body:has(#pad)>main{max-width:1100px}
+#result-status{display:none;margin:0 0 12px}
+:root[data-interface-mode=simple] #result-status:not(:empty){display:block}

@@ -1,0 +1,50 @@
+export const LIBRARY_KEY = 'mathflow-library-v1';
+export const MAX_ENTRIES = 250;
+export const MAX_QUEUE = 50;
+export const MAX_LATEX = 8000;
+export const emptyLibrary = () => ({ version: 1, entries: [], queue: [] });
+export function validLatex(value) { return typeof value === 'string' && value.trim().length > 0 && value.length <= MAX_LATEX; }
+function entryValid(value) {
+    if (!value || typeof value !== 'object')
+        return false;
+    const e = value;
+    return typeof e.id === 'string' && e.id.length > 0 && e.id.length <= 100 && validLatex(e.latex) && typeof e.title === 'string' && e.title.length <= 120 && typeof e.folder === 'string' && e.folder.length <= 80 && typeof e.favorite === 'boolean' && typeof e.saved === 'boolean' && Number.isFinite(e.createdAt) && Number.isFinite(e.updatedAt);
+}
+export function readLibrary(raw) {
+    if (raw === null)
+        return emptyLibrary();
+    const value = JSON.parse(raw);
+    if (!value || value.version !== 1 || !Array.isArray(value.entries) || value.entries.length > MAX_ENTRIES || !value.entries.every(entryValid) || new Set(value.entries.map(e => e.id)).size !== value.entries.length || !Array.isArray(value.queue) || value.queue.length > MAX_QUEUE || !value.queue.every(validLatex))
+        throw Error('Не удалось прочитать библиотеку. Исходные данные не изменены.');
+    return { version: 1, entries: value.entries, queue: value.queue };
+}
+export function putEntry(state, entry) {
+    if (!entryValid(entry))
+        throw Error('Некорректные данные формулы.');
+    let entries = state.entries.filter(e => e.id !== entry.id);
+    if (entries.length >= MAX_ENTRIES) {
+        const oldest = entries.filter(e => !e.saved && !e.favorite).sort((a, b) => a.updatedAt - b.updatedAt)[0];
+        if (!oldest)
+            throw Error('Библиотека заполнена. Удали ненужные формулы.');
+        entries = entries.filter(e => e.id !== oldest.id);
+    }
+    return { ...state, entries: [entry, ...entries] };
+}
+export function historyEntry(state, latex, id, now) {
+    if (!validLatex(latex))
+        return state;
+    const existing = state.entries.find(e => e.latex === latex.trim());
+    return putEntry(state, existing ? { ...existing, updatedAt: now } : { id, latex: latex.trim(), title: '', folder: '', saved: false, favorite: false, createdAt: now, updatedAt: now });
+}
+export function filterEntries(state, query, mode, folder) {
+    const q = query.trim().toLocaleLowerCase();
+    return state.entries.filter(e => (mode === 'all' || (mode === 'saved' && e.saved) || (mode === 'history' && !e.saved) || (mode === 'favorites' && e.favorite)) && (folder === null || e.folder === folder) && (!q || [e.title, e.folder, e.latex].some(s => s.toLocaleLowerCase().includes(q)))).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+export function addToQueue(state, latex) {
+    if (!validLatex(latex))
+        throw Error('Введи корректный LaTeX длиной до 8000 символов.');
+    if (state.queue.length >= MAX_QUEUE)
+        throw Error('В списке уже 50 формул.');
+    return { ...state, queue: [...state.queue, latex.trim()] };
+}
+//# sourceMappingURL=library.js.map

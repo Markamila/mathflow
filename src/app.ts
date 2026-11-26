@@ -1,3 +1,7 @@
+import {safeMathML} from './mathml.js';
+import {postJson} from './export-client.js';
+import {documentParagraphs} from './doc-export.js';
+import {exportDocument,download} from './export-client.js';
 import {parse} from './parser.js';
 import {toLatex,toMathML} from './render.js';
 import {splitInline,isDoc,sample,type Doc,type Block,type TextKind} from './document.js';
@@ -12,7 +16,7 @@ const student=el<HTMLInputElement>('student'),view=el<HTMLButtonElement>('view')
 const source=el<HTMLTextAreaElement>('source'),preview=el('preview'),status=el('status'),latex=el('latex'),ast=el('ast'),copy=el<HTMLButtonElement>('copy');
 const insertInline=el<HTMLButtonElement>('insert-inline'),insertBlock=el<HTMLButtonElement>('insert-block');
 let previewMode=false, lastLatex='', formulaValid=false;
-type Field={key:string; kind:'text'|'math'|'plain'; label:string; get:()=>string; set:(v:string)=>void};
+type Field={key:string; kind:'text'|'math'|'latex'|'plain'; label:string; get:()=>string; set:(v:string)=>void};
 let active:{field:Field; host:HTMLElement; input:HTMLTextAreaElement}|null=null;
 const readOnly=()=>previewMode||student.checked;
 function save():void{try{localStorage.setItem(storeKey,JSON.stringify(doc));saveStatus.textContent='✓ Сохранено локально';}catch{saveStatus.textContent='Не удалось сохранить локально';}updateOutline();}
@@ -24,17 +28,19 @@ function math(sourceText:string,display:boolean):HTMLElement{
   else{holder.append(node('span','invalid',sourceText));holder.title=result.diagnostics.map(d=>d.message).join(' · ');}
   return holder;
 }
+const latexCache=new Map<string,string>();let previewQueue=Promise.resolve();
+function latexMath(value:string):HTMLElement{const holder=node('div','math-block');holder.textContent='Загрузка формулы…';const render=(xml:string)=>{try{holder.replaceChildren(safeMathML(xml));}catch{holder.textContent=value;}};const cached=latexCache.get(value);if(cached){render(cached);return holder;}previewQueue=previewQueue.then(async()=>{if(!holder.isConnected)return;try{const response=await postJson('/api/ink/preview',{latex:value});const data=await response.json();if(typeof data.mathml!=='string')throw Error('Нет предпросмотра');if(latexCache.size>=100)latexCache.delete(latexCache.keys().next().value!);latexCache.set(value,data.mathml);render(data.mathml);}catch{holder.textContent=value;holder.title='Не удалось показать формулу; исходный LaTeX сохранён.';}});return holder;}
 function renderValue(host:HTMLElement,field:Field):void{
   host.replaceChildren();const value=field.get();
   if(!value.trim()){if(!readOnly())host.append(node('span','placeholder',field.label));return;}
-  if(field.kind==='math'){host.append(math(value,true));return;}
+  if(field.kind==='math'){host.append(math(value,true));return;}if(field.kind==='latex'){host.append(latexMath(value));return;}
   if(field.kind==='plain'){host.textContent=value;return;}
   for(const part of splitInline(value))host.append(part.kind==='math'?math(part.text,false):document.createTextNode(part.text));
 }
 function closeEditor():void{if(!active)return;const old=active;active=null;renderValue(old.host,old.field);}
 function activate(host:HTMLElement,field:Field):void{
   if(readOnly()||active?.host===host)return;closeEditor();
-  const input=node('textarea',`editor-input${field.kind==='math'?' math-input':''}`);input.value=field.get();input.rows=field.kind==='math'?2:Math.max(2,Math.min(6,input.value.split('\n').length+1));input.setAttribute('aria-label',field.label);if(field.kind==='math'){input.spellcheck=false;input.maxLength=4096;}
+  const input=node('textarea',`editor-input${(field.kind==='math'||field.kind==='latex')?' math-input':''}`);input.value=field.get();input.rows=field.kind==='math'?2:Math.max(2,Math.min(6,input.value.split('\n').length+1));input.setAttribute('aria-label',field.label);if(field.kind==='math'||field.kind==='latex'){input.spellcheck=false;input.maxLength=field.kind==='latex'?8000:4096;}
   const live=node('div','live');renderValue(live,field);
   const done=button('Готово','Завершить редактирование',()=>{closeEditor();host.focus();});
   host.replaceChildren(input,live,done);active={field,host,input};
@@ -66,7 +72,7 @@ function draw():void{
       wrap.append(node('span','task-badge',`Задача ${++taskNum}`));
       const fields=[['statement','Условие'],['hint','Подсказка'],['solution','Решение'],['answer','Ответ']] as const;
       for(const [key,label] of fields){if(student.checked&&key!=='statement')continue;if(readOnly()&&key!=='statement'&&!b[key].trim())continue;const group=node('div',key==='statement'?'':`task-field ${key}`);if(key!=='statement')group.append(node('span','task-label',label));const content=node('div');editable(content,{key:b.id+':'+key,kind:'text',label,get:()=>b[key],set:v=>{b[key]=v;}});group.append(content);wrap.append(group);}
-    }else{const content=node(b.kind==='heading'?'h2':'div');editable(content,{key:b.id,kind:b.kind==='math'?'math':b.kind==='heading'?'plain':'text',label:b.kind==='heading'?'Введите заголовок':b.kind==='math'?'Введите формулу':'Введите текст',get:()=>b.text,set:v=>{b.text=v;}});wrap.append(content);}
+    }else{const content=node(b.kind==='heading'?'h2':'div');editable(content,{key:b.id,kind:b.kind==='latex'?'latex':b.kind==='math'?'math':b.kind==='heading'?'plain':'text',label:b.kind==='heading'?'Введите заголовок':b.kind==='latex'?'Введите формулу LaTeX':b.kind==='math'?'Введите формулу':'Введите текст',get:()=>b.text,set:v=>{b.text=v;}});wrap.append(content);}
     blocks.append(wrap);
   }
   for(const b of document.querySelectorAll<HTMLButtonElement>('[data-add]'))b.disabled=readOnly();view.textContent=previewMode?'Редактировать':'Предпросмотр';view.setAttribute('aria-pressed',String(previewMode));updateOutline();updateInsert();
@@ -98,4 +104,10 @@ insertBlock.addEventListener('click',()=>{if(formulaValid)add('math',source.valu
 student.addEventListener('change',draw);view.addEventListener('click',()=>{previewMode=!previewMode;draw();});
 el('new-doc').addEventListener('click',()=>{if(!window.confirm('Создать пустой документ вместо текущего? Текущий локальный документ будет заменён.'))return;closeEditor();doc={version:1,title:'Новый документ',topic:'',blocks:[]};student.checked=false;previewMode=false;save();draw();});
 document.addEventListener('keydown',e=>{if(e.isComposing||!(e.ctrlKey||e.metaKey)||e.code!=='KeyM'||readOnly())return;e.preventDefault();if(e.shiftKey)add('math');else insertText('\\(x\\)',true);});
+try{const incoming=sessionStorage.getItem('mathflow-incoming-latex');if(incoming&&incoming.length<=8000&&doc.blocks.length<500){doc.blocks.push({id:crypto.randomUUID(),kind:'latex',text:incoming});save();sessionStorage.removeItem('mathflow-incoming-latex');}}catch{}
 draw();updateFormula();if(storageWarning)saveStatus.textContent='Не удалось восстановить черновик; показан пример';
+
+const docWord=el<HTMLButtonElement>('doc-word');docWord.onclick=async()=>{closeEditor();docWord.disabled=true;try{await exportDocument(documentParagraphs(doc,student.checked));saveStatus.textContent='Документ Word подготовлен.';}catch(e){saveStatus.textContent=e instanceof Error?e.message:String(e);}finally{docWord.disabled=false;}};
+el('doc-print').onclick=async()=>{closeEditor();try{documentParagraphs(doc,student.checked);await previewQueue;window.print();}catch(e){saveStatus.textContent=String(e);}};
+el('doc-backup').onclick=()=>{closeEditor();const value=student.checked?{...doc,blocks:doc.blocks.map(b=>b.kind==='task'?{...b,hint:'',solution:'',answer:''}:b)}:doc;download(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}),'mathflow-document.json');};
+const docImport=el<HTMLInputElement>('doc-import');docImport.onchange=async()=>{const file=docImport.files?.[0];docImport.value='';if(!file)return;try{if(file.size>2_000_000)throw Error('Файл слишком большой.');const value:unknown=JSON.parse(await file.text());if(!isDoc(value))throw Error('Неверный формат документа.');if(!confirm('Заменить текущий документ? Сначала можно сохранить JSON.'))return;closeEditor();doc=value;student.checked=false;previewMode=false;save();draw();}catch(e){saveStatus.textContent=String(e);}};

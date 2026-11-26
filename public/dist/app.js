@@ -1,3 +1,7 @@
+import { safeMathML } from './mathml.js';
+import { postJson } from './export-client.js';
+import { documentParagraphs } from './doc-export.js';
+import { exportDocument, download } from './export-client.js';
 import { parse } from './parser.js';
 import { toLatex, toMathML } from './render.js';
 import { splitInline, isDoc, sample } from './document.js';
@@ -49,6 +53,31 @@ function math(sourceText, display) {
     }
     return holder;
 }
+const latexCache = new Map();
+let previewQueue = Promise.resolve();
+function latexMath(value) { const holder = node('div', 'math-block'); holder.textContent = 'Загрузка формулы…'; const render = (xml) => { try {
+    holder.replaceChildren(safeMathML(xml));
+}
+catch {
+    holder.textContent = value;
+} }; const cached = latexCache.get(value); if (cached) {
+    render(cached);
+    return holder;
+} previewQueue = previewQueue.then(async () => { if (!holder.isConnected)
+    return; try {
+    const response = await postJson('/api/ink/preview', { latex: value });
+    const data = await response.json();
+    if (typeof data.mathml !== 'string')
+        throw Error('Нет предпросмотра');
+    if (latexCache.size >= 100)
+        latexCache.delete(latexCache.keys().next().value);
+    latexCache.set(value, data.mathml);
+    render(data.mathml);
+}
+catch {
+    holder.textContent = value;
+    holder.title = 'Не удалось показать формулу; исходный LaTeX сохранён.';
+} }); return holder; }
 function renderValue(host, field) {
     host.replaceChildren();
     const value = field.get();
@@ -59,6 +88,10 @@ function renderValue(host, field) {
     }
     if (field.kind === 'math') {
         host.append(math(value, true));
+        return;
+    }
+    if (field.kind === 'latex') {
+        host.append(latexMath(value));
         return;
     }
     if (field.kind === 'plain') {
@@ -74,13 +107,13 @@ function activate(host, field) {
     if (readOnly() || active?.host === host)
         return;
     closeEditor();
-    const input = node('textarea', `editor-input${field.kind === 'math' ? ' math-input' : ''}`);
+    const input = node('textarea', `editor-input${(field.kind === 'math' || field.kind === 'latex') ? ' math-input' : ''}`);
     input.value = field.get();
     input.rows = field.kind === 'math' ? 2 : Math.max(2, Math.min(6, input.value.split('\n').length + 1));
     input.setAttribute('aria-label', field.label);
-    if (field.kind === 'math') {
+    if (field.kind === 'math' || field.kind === 'latex') {
         input.spellcheck = false;
-        input.maxLength = 4096;
+        input.maxLength = field.kind === 'latex' ? 8000 : 4096;
     }
     const live = node('div', 'live');
     renderValue(live, field);
@@ -169,7 +202,7 @@ function draw() {
         }
         else {
             const content = node(b.kind === 'heading' ? 'h2' : 'div');
-            editable(content, { key: b.id, kind: b.kind === 'math' ? 'math' : b.kind === 'heading' ? 'plain' : 'text', label: b.kind === 'heading' ? 'Введите заголовок' : b.kind === 'math' ? 'Введите формулу' : 'Введите текст', get: () => b.text, set: v => { b.text = v; } });
+            editable(content, { key: b.id, kind: b.kind === 'latex' ? 'latex' : b.kind === 'math' ? 'math' : b.kind === 'heading' ? 'plain' : 'text', label: b.kind === 'heading' ? 'Введите заголовок' : b.kind === 'latex' ? 'Введите формулу LaTeX' : b.kind === 'math' ? 'Введите формулу' : 'Введите текст', get: () => b.text, set: v => { b.text = v; } });
             wrap.append(content);
         }
         blocks.append(wrap);
@@ -255,8 +288,57 @@ document.addEventListener('keydown', e => { if (e.isComposing || !(e.ctrlKey || 
     add('math');
 else
     insertText('\\(x\\)', true); });
+try {
+    const incoming = sessionStorage.getItem('mathflow-incoming-latex');
+    if (incoming && incoming.length <= 8000 && doc.blocks.length < 500) {
+        doc.blocks.push({ id: crypto.randomUUID(), kind: 'latex', text: incoming });
+        save();
+        sessionStorage.removeItem('mathflow-incoming-latex');
+    }
+}
+catch { }
 draw();
 updateFormula();
 if (storageWarning)
     saveStatus.textContent = 'Не удалось восстановить черновик; показан пример';
+const docWord = el('doc-word');
+docWord.onclick = async () => { closeEditor(); docWord.disabled = true; try {
+    await exportDocument(documentParagraphs(doc, student.checked));
+    saveStatus.textContent = 'Документ Word подготовлен.';
+}
+catch (e) {
+    saveStatus.textContent = e instanceof Error ? e.message : String(e);
+}
+finally {
+    docWord.disabled = false;
+} };
+el('doc-print').onclick = async () => { closeEditor(); try {
+    documentParagraphs(doc, student.checked);
+    await previewQueue;
+    window.print();
+}
+catch (e) {
+    saveStatus.textContent = String(e);
+} };
+el('doc-backup').onclick = () => { closeEditor(); const value = student.checked ? { ...doc, blocks: doc.blocks.map(b => b.kind === 'task' ? { ...b, hint: '', solution: '', answer: '' } : b) } : doc; download(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), 'mathflow-document.json'); };
+const docImport = el('doc-import');
+docImport.onchange = async () => { const file = docImport.files?.[0]; docImport.value = ''; if (!file)
+    return; try {
+    if (file.size > 2_000_000)
+        throw Error('Файл слишком большой.');
+    const value = JSON.parse(await file.text());
+    if (!isDoc(value))
+        throw Error('Неверный формат документа.');
+    if (!confirm('Заменить текущий документ? Сначала можно сохранить JSON.'))
+        return;
+    closeEditor();
+    doc = value;
+    student.checked = false;
+    previewMode = false;
+    save();
+    draw();
+}
+catch (e) {
+    saveStatus.textContent = String(e);
+} };
 //# sourceMappingURL=app.js.map
