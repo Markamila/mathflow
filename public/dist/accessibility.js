@@ -51,6 +51,27 @@ export function initDisplay() {
     }
     catch { }
     let settings = readInterface(raw, legacy);
+    // Reuse the former ink theme key so existing preferences migrate automatically.
+    const theme = document.querySelector('#theme');
+    const themeKey = accountKey('mathflow-ink-theme');
+    let dark = false;
+    try {
+        dark = localStorage.getItem(themeKey) === 'dark';
+    }
+    catch { }
+    const applyTheme = () => {
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (theme) {
+            theme.setAttribute('aria-pressed', String(dark));
+            theme.textContent = dark ? '☀ Светлая тема' : '☾ Тёмная тема';
+        }
+        document.dispatchEvent(new Event('mathflow-display-change'));
+    };
+    theme?.addEventListener('click', () => { dark = !dark; try {
+        localStorage.setItem(themeKey, dark ? 'dark' : 'light');
+    }
+    catch { } applyTheme(); });
+    applyTheme();
     const persist = () => { try {
         localStorage.setItem(accountKey(INTERFACE_KEY), JSON.stringify(settings));
     }

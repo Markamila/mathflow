@@ -1,7 +1,14 @@
-# MathFlow 1.3 — обновление интерфейса
+# MathFlow 1.5 — Neutral Green
 
-Патч для установленной MathFlow 1.2 (Google OAuth / Docker). Распакуйте в корень проекта, заменив файлы. Не удаляйте .env, .venv или node_modules. npm run build, npm test, npm start. Для сайта Render: git add public src DESIGN.md; git commit -m "MathFlow 1.3 - macOS inspired redesign"; git push. При необходимости запустите Manual Deploy > Deploy latest commit. Переменные Render и Google OAuth менять не надо.
+Based on the second approved visual concept and the v1.4 common workspace shell. This is an incremental update, not a new application.
 
-Изменения: синий акцент, строгие радиусы 6–8 px, системные шрифты, боковая навигация на широких экранах рукописного ввода и сканирования, верхняя на узких, более чистый экран документа и входа. Сохранены стандартный и упрощённый режимы, настройки контраста, увеличения текста и тёмная тема рукописного ввода. Не добавляются новые функции из концепта (лендинг, облачный каталог документов или публикация документов).
+- Neutral white/gray surfaces, muted green accent (#456e63), 4px radii, no decorative shadows on cards.
+- Shared top navigation and preferences on all three pages; standard and simplified profiles unchanged.
+- Grid on the handwriting canvas; selection outlines on handwriting/photo/page use green instead of blue. High contrast mode retains its dedicated palette.
+- Existing actions and identifiers retained. The concept's sharing and notifications are not new functional features in this release.
+- Light document paper in dark mode; printing styles retained.
+- Google login uses the same palette. No changes to authorization, server, Docker, user data, or recognition model.
 
-Проверено: сборка TypeScript, 80 тестов JS, 21 тест Python, HTTP health, статические проверки ширины Chromium на трёх страницах в обоих режимах. В браузере доступ к локальному серверу блокируется политикой среды, поэтому реальный интерактивный сценарий, вход Google и распознавание не проверены повторно. Предпросмотр PNG создан на основе статической HTML/CSS страницы с демонстрационными данными.
+Install on v1.4: extract into project root, replacing files. Run `npm run build`, `npm test`, then `npm start`. Existing .env, .venv, node_modules and Git history remain untouched.
+
+Checks: TypeScript compilation, 82 Node tests, 21 Python tests, 27 static layout configurations (three pages, three viewport widths, three profiles including high contrast and dark). Chromium navigation is blocked by the environment; static HTML was loaded with CSS inline. Interactive recognition, Google login and Word export were not retested in the browser. Preview uses a demonstration equation, not a recognition request.

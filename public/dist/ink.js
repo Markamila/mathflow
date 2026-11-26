@@ -44,7 +44,7 @@ photoRemove.onclick = () => { if (!busy && !photo.selecting && !photo.loading)
     photo.remove(); };
 photoRecognize.onclick = () => void request('recognize-photo');
 let mathmlSource = '', mathmlValue = '';
-const auto = get('auto'), thickness = get('thickness'), theme = get('theme'), expand = get('expand'), copyWord = get('copy-word');
+const auto = get('auto'), thickness = get('thickness'), expand = get('expand'), copyWord = get('copy-word');
 const autoDelay = get('auto-delay');
 const locked = () => busy && !autoRunning;
 function cancelAuto() { if (timer !== null) {
@@ -61,8 +61,6 @@ function pref(key, value) { try {
 catch {
     return null;
 } }
-function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; theme.setAttribute('aria-pressed', String(dark)); theme.textContent = dark ? '☀ Светлая тема' : '☾ Тёмная тема'; pref('theme', dark ? 'dark' : 'light'); redraw(); }
-theme.onclick = () => setTheme(document.documentElement.dataset.theme !== 'dark');
 expand.onclick = () => { const wide = document.body.classList.toggle('wide'); expand.setAttribute('aria-pressed', String(wide)); expand.textContent = wide ? 'Свернуть холст' : '⛶ Расширить холст'; };
 thickness.oninput = () => { get('thickness-value').textContent = thickness.value; pref('thickness', thickness.value); };
 autoDelay.onchange = () => { pref('delay', autoDelay.value); scheduleAuto(); };
@@ -122,8 +120,8 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
     }
 } if (selection) {
     ctx.save();
-    ctx.fillStyle = 'rgba(0,98,204,.10)';
-    ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : '#0062cc';
+    ctx.fillStyle = 'rgba(69,110,99,.10)';
+    ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : '#456e63';
     ctx.lineWidth = 3;
     ctx.setLineDash([8, 5]);
     const { left, top, right, bottom } = selection;
@@ -331,7 +329,6 @@ if (savedWidth >= 2 && savedWidth <= 12)
     thickness.value = String(savedWidth);
 get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
-setTheme(pref('theme') === 'dark');
 update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
 get('send-doc').onclick = () => { if (busy || !latex.value.trim())
