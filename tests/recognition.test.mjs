@@ -8,3 +8,5 @@ test('latex validation',()=>{assert.equal(validateLatex('x^2'),'x^2');assert.thr
 import {validateFormulas} from '../recognition.mjs';
 test('multiple formulas preserve order',()=>assert.deepEqual(validateFormulas(['x^2','a/b']),['x^2','a/b']));
 test('multiple formula limits',()=>{for(const value of [[],[''],Array(51).fill('x')])assert.throws(()=>validateFormulas(value));});
+test('valid pen thickness is preserved',()=>{const drawn={...input,strokes:[{...input.strokes[0],width:8}]};assert.deepEqual(validateInk(drawn),drawn);});
+test('invalid pen thickness is rejected',()=>{for(const width of [0,13,3.5,'4',null])assert.throws(()=>validateInk({...input,strokes:[{...input.strokes[0],width}]}));});

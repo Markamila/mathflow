@@ -11,9 +11,35 @@ let selection = null, anchor = null;
 let collection = [];
 const activeStrokes = () => selection ? selectStrokes(strokes, selection) : strokes;
 let strokes = [], history = [], current = null, pointer = null, tool = 'pen', busy = false, configured = false;
-let version = 0;
-function update() { get('count').textContent = `Штрихов: ${strokes.length}`; undo.disabled = busy || !history.length; clear.disabled = busy || !strokes.length; pen.disabled = eraser.disabled = select.disabled = busy; unselect.disabled = busy || !selection || pointer !== null; recognize.disabled = busy || !configured || !activeStrokes().length || pointer !== null; recognize.textContent = selection ? 'Распознать выделенное' : 'Распознать формулу'; get('selection-hint').textContent = selection ? `Выделено штрихов: ${activeStrokes().length}. Обведи формулу целиком.` : 'Одна формула — обычное распознавание. Несколько — выдели нужную прямоугольником целиком.'; collect.disabled = busy || !latex.value.trim() || collection.length >= 50; wordAll.disabled = busy || !configured || !collection.length; latexGet.disabled = busy || !configured || !latex.value.trim(); latex.disabled = busy; copy.disabled = busy || !latex.value.trim(); word.disabled = busy || !configured || !latex.value.trim(); }
-function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = '#222c65'; ctx.fillStyle = '#222c65'; ctx.lineWidth = 3.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
+let version = 0, autoRunning = false, timer = null;
+let mathmlSource = '', mathmlValue = '';
+const auto = get('auto'), thickness = get('thickness'), theme = get('theme'), expand = get('expand'), copyWord = get('copy-word');
+const locked = () => busy && !autoRunning;
+function cancelAuto() { if (timer !== null) {
+    clearTimeout(timer);
+    timer = null;
+} }
+function scheduleAuto() { cancelAuto(); if (!auto.checked || !configured || pointer !== null || !activeStrokes().length || busy)
+    return; timer = setTimeout(() => { timer = null; void request('recognize', true); }, 1600); }
+function pref(key, value) { try {
+    if (value !== undefined)
+        localStorage.setItem('mathflow-ink-' + key, value);
+    return localStorage.getItem('mathflow-ink-' + key);
+}
+catch {
+    return null;
+} }
+function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; theme.setAttribute('aria-pressed', String(dark)); theme.textContent = dark ? '☀ Светлая тема' : '☾ Тёмная тема'; pref('theme', dark ? 'dark' : 'light'); redraw(); }
+theme.onclick = () => setTheme(document.documentElement.dataset.theme !== 'dark');
+expand.onclick = () => { const wide = document.body.classList.toggle('wide'); expand.setAttribute('aria-pressed', String(wide)); expand.textContent = wide ? 'Свернуть холст' : '⛶ Расширить холст'; };
+thickness.oninput = () => { get('thickness-value').textContent = thickness.value; pref('thickness', thickness.value); };
+auto.onchange = () => { pref('auto', String(auto.checked)); if (auto.checked)
+    scheduleAuto();
+else
+    cancelAuto(); };
+function update() { get('count').textContent = `Штрихов: ${strokes.length}`; undo.disabled = locked() || !history.length; clear.disabled = locked() || !strokes.length; pen.disabled = eraser.disabled = select.disabled = locked(); unselect.disabled = locked() || !selection || pointer !== null; recognize.disabled = busy || !configured || !activeStrokes().length || pointer !== null; recognize.textContent = selection ? 'Распознать выделенное' : 'Распознать формулу'; get('selection-hint').textContent = selection ? `Выделено штрихов: ${activeStrokes().length}. Обведи формулу целиком.` : 'Одна формула — обычное распознавание. Несколько — выдели нужную прямоугольником целиком.'; collect.disabled = busy || !latex.value.trim() || collection.length >= 50; wordAll.disabled = busy || !configured || !collection.length; latexGet.disabled = busy || !configured || !latex.value.trim(); latex.disabled = busy; copy.disabled = busy || !latex.value.trim(); word.disabled = busy || !configured || !latex.value.trim(); copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value; }
+function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.theme === 'dark' ? '#dce2ff' : '#222c65'; ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
+    ctx.lineWidth = s.width ?? 4;
     const x = s.x[0], y = s.y[0];
     if (x === undefined || y === undefined)
         continue;
@@ -24,7 +50,7 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
     ctx.stroke();
     if (s.x.length === 1) {
         ctx.beginPath();
-        ctx.arc(x, y, 1.9, 0, 2 * Math.PI);
+        ctx.arc(x, y, ctx.lineWidth / 2, 0, 2 * Math.PI);
         ctx.fill();
     }
 } if (selection) {
@@ -38,12 +64,12 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
     ctx.strokeRect(left, top, right - left, bottom - top);
     ctx.restore();
 } }
-function snapshot() { history.push(strokes.map(s => ({ x: [...s.x], y: [...s.y] }))); if (history.length > 40)
+function snapshot() { history.push(strokes.map(s => ({ ...s, x: [...s.x], y: [...s.y] }))); if (history.length > 40)
     history.shift(); }
-function changed() { version++; preview.textContent = 'Рисунок изменён. Распознай формулу.'; latex.value = ''; status.textContent = ''; }
+function changed() { cancelAuto(); version++; mathmlValue = ''; mathmlSource = ''; preview.textContent = 'Рисунок изменён. Распознай формулу.'; latex.value = ''; status.textContent = ''; }
 function coords(e) { const r = pad.getBoundingClientRect(); return { x: Math.max(0, Math.min(pad.width, (e.clientX - r.left) * pad.width / r.width)), y: Math.max(0, Math.min(pad.height, (e.clientY - r.top) * pad.height / r.height)) }; }
 function erase(x, y) { const distance = (ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); }; strokes = strokes.filter(s => !s.x.some((px, i) => distance(s.x[Math.max(0, i - 1)], s.y[Math.max(0, i - 1)], px, s.y[i]) < 17)); }
-pad.addEventListener('pointerdown', e => { if (busy || pointer !== null || e.button !== 0)
+pad.addEventListener('pointerdown', e => { if (locked() || pointer !== null || e.button !== 0)
     return; if (tool === 'pen' && strokes.length >= 300) {
     status.textContent = 'Достигнут предел 300 штрихов.';
     return;
@@ -55,7 +81,7 @@ pad.addEventListener('pointerdown', e => { if (busy || pointer !== null || e.but
     update();
     return;
 } snapshot(); selection = null; changed(); if (tool === 'pen') {
-    current = { x: [p.x], y: [p.y] };
+    current = { x: [p.x], y: [p.y], width: Number(thickness.value) };
     strokes.push(current);
 }
 else
@@ -79,15 +105,15 @@ function finish(e) { if (e.pointerId !== pointer)
     anchor = null;
     if (selection && (selection.right - selection.left < 5 || selection.bottom - selection.top < 5))
         selection = null;
-} redraw(); update(); }
+} redraw(); update(); scheduleAuto(); }
 pad.addEventListener('pointerup', finish);
 pad.addEventListener('pointercancel', finish);
 pad.addEventListener('lostpointercapture', finish);
-function setTool(t) { if (pointer !== null || busy)
+function setTool(t) { if (pointer !== null || locked())
     return; tool = t; pen.setAttribute('aria-pressed', String(t === 'pen')); eraser.setAttribute('aria-pressed', String(t === 'eraser')); select.setAttribute('aria-pressed', String(t === 'select')); }
 select.onclick = () => setTool('select');
-unselect.onclick = () => { if (busy || pointer !== null)
-    return; selection = null; redraw(); update(); };
+unselect.onclick = () => { if (locked() || pointer !== null)
+    return; selection = null; changed(); redraw(); update(); scheduleAuto(); };
 pen.onclick = () => setTool('pen');
 eraser.onclick = () => setTool('eraser');
 undo.onclick = () => { if (pointer !== null)
@@ -97,6 +123,7 @@ undo.onclick = () => { if (pointer !== null)
     changed();
     redraw();
     update();
+    scheduleAuto();
 } };
 clear.onclick = () => { if (pointer !== null)
     return; snapshot(); strokes = []; selection = null; changed(); redraw(); update(); };
@@ -114,10 +141,13 @@ function showMath(xml) { const parsed = new DOMParser().parseFromString(xml, 'ap
     else if (child instanceof Element && child.namespaceURI === ns && allowed.has(child.localName))
         target.append(clean(child, depth + 1));
 } return target; } const math = clean(root); math.setAttribute('display', 'block'); preview.replaceChildren(math); }
-async function request(action) {
-    if (busy || !configured || (action === 'recognize' && !activeStrokes().length))
+async function request(action, automatic = false) {
+    if (busy || !configured || pointer !== null || (action === 'recognize' && !activeStrokes().length))
         return;
+    cancelAuto();
+    const requestedVersion = version;
     busy = true;
+    autoRunning = automatic;
     status.textContent = action === 'recognize' ? 'Локальное распознавание… При первом запуске модель загружается.' : 'Обновляем предпросмотр…';
     update();
     try {
@@ -126,26 +156,39 @@ async function request(action) {
         const data = await res.json();
         if (!res.ok)
             throw Error(data.error || 'Ошибка сервера.');
+        if (requestedVersion !== version)
+            return;
         if (action === 'recognize')
             latex.value = data.latex;
+        mathmlValue = '';
+        mathmlSource = '';
         if (data.mathml) {
             showMath(data.mathml);
+            const node = preview.querySelector('math');
+            if (node) {
+                mathmlValue = new XMLSerializer().serializeToString(node);
+                mathmlSource = latex.value;
+            }
         }
         else
             preview.textContent = 'Предпросмотр недоступен. LaTeX можно исправить и скопировать.';
         status.textContent = action === 'recognize' ? `Распознано за ${data.seconds} сек. Проверь символы.` : 'Предпросмотр обновлён.';
     }
     catch (e) {
-        status.textContent = e instanceof Error ? e.message : 'Ошибка распознавания.';
+        if (requestedVersion === version)
+            status.textContent = e instanceof Error ? e.message : 'Ошибка распознавания.';
     }
     finally {
         busy = false;
+        autoRunning = false;
         update();
+        if (requestedVersion !== version)
+            scheduleAuto();
     }
 }
 recognize.onclick = () => void request('recognize');
 latexGet.onclick = () => void request('preview');
-latex.oninput = () => { preview.textContent = 'LaTeX изменён. Нажми «Обновить предпросмотр».'; update(); };
+latex.oninput = () => { cancelAuto(); mathmlSource = ''; mathmlValue = ''; preview.textContent = 'LaTeX изменён. Нажми «Обновить предпросмотр».'; update(); };
 copy.onclick = async () => { try {
     await navigator.clipboard.writeText(latex.value);
     status.textContent = 'LaTeX скопирован.';
@@ -154,8 +197,16 @@ catch {
     latex.select();
     status.textContent = 'Нажми Ctrl+C, чтобы скопировать.';
 } };
+copyWord.onclick = async () => { if (!mathmlValue || mathmlSource !== latex.value)
+    return; try {
+    await navigator.clipboard.writeText(mathmlValue);
+    status.textContent = 'MathML скопирован. Вставь в Word (Ctrl+V). Если появился код, попробуй «Сохранить только текст» или скачай DOCX.';
+}
+catch {
+    status.textContent = 'Буфер обмена недоступен. Используй скачивание DOCX.';
+} };
 async function exportWord(all = false) { if (busy || !configured || (all ? !collection.length : !latex.value.trim()))
-    return; busy = true; update(); status.textContent = 'Создаём документ Word…'; collectionStatus.textContent = all ? 'Создаём документ…' : ''; try {
+    return; cancelAuto(); busy = true; update(); status.textContent = 'Создаём документ Word…'; collectionStatus.textContent = all ? 'Создаём документ…' : ''; try {
     const res = await fetch(all ? '/api/ink/word-all' : '/api/ink/word', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(all ? { formulas: collection } : { latex: latex.value }) });
     if (!res.ok) {
         const error = await res.json();
@@ -187,7 +238,7 @@ finally {
 word.onclick = () => void exportWord();
 wordAll.onclick = () => void exportWord(true);
 function renderCollection() { collectionList.replaceChildren(); collection.forEach((value, i) => { const li = document.createElement('li'); const text = document.createElement('code'); text.textContent = value; const actions = document.createElement('div'); actions.className = 'actions'; const edit = document.createElement('button'); edit.textContent = 'Загрузить в редактор'; edit.disabled = busy; edit.onclick = () => { if (busy)
-    return; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; update(); }; const remove = document.createElement('button'); remove.textContent = 'Удалить'; remove.disabled = busy; remove.onclick = () => { if (busy)
+    return; cancelAuto(); mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; update(); }; const remove = document.createElement('button'); remove.textContent = 'Удалить'; remove.disabled = busy; remove.onclick = () => { if (busy)
     return; collection.splice(i, 1); renderCollection(); update(); }; actions.append(edit, remove); li.append(text, actions); collectionList.append(li); }); if (!collection.length) {
     const li = document.createElement('li');
     li.textContent = 'Пока нет формул.';
@@ -196,6 +247,12 @@ function renderCollection() { collectionList.replaceChildren(); collection.forEa
 collect.onclick = () => { if (busy || !latex.value.trim() || collection.length >= 50)
     return; collection.push(latex.value.trim()); renderCollection(); update(); collectionStatus.textContent = `Добавлено. Всего формул: ${collection.length}.`; };
 renderCollection();
+const savedWidth = Number(pref('thickness'));
+if (savedWidth >= 2 && savedWidth <= 12)
+    thickness.value = String(savedWidth);
+get('thickness-value').textContent = thickness.value;
+auto.checked = pref('auto') === 'true';
+setTheme(pref('theme') === 'dark');
 update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Локальный Python · CPU' : 'Не найден Python в .venv'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
 //# sourceMappingURL=ink.js.map

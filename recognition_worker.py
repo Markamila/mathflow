@@ -19,10 +19,12 @@ def rasterize(request):
     draw = ImageDraw.Draw(image)
     for s in request['strokes']:
         pts = [(round(x-left+margin), round(y-top+margin)) for x,y in zip(s['x'],s['y'])]
+        width = s.get('width', 4)
+        radius = width / 2
         if len(pts)>1:
-            draw.line(pts, fill='black', width=4, joint='curve')
+            draw.line(pts, fill='black', width=width, joint='curve')
         for x,y in (pts[0],pts[-1]):
-            draw.ellipse((x-2,y-2,x+2,y+2),fill='black')
+            draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill='black')
     return image
 
 def preview(latex):

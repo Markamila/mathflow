@@ -1,4 +1,4 @@
-export interface Stroke { x: number[]; y: number[] }
+export interface Stroke { x: number[]; y: number[]; width?: number }
 export interface Point { x: number; y: number }
 export interface Rect { left: number; top: number; right: number; bottom: number }
 export function rectangle(a: Point,b: Point): Rect {

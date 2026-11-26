@@ -9,7 +9,7 @@ export function validateInk(input){
  const {width,height,strokes}=input??{};
  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>4000||height>4000||!Array.isArray(strokes)||!strokes.length||strokes.length>300)throw Error('Нарисуй формулу (до 300 штрихов).');
  let count=0;
- for(const s of strokes){if(!s||!Array.isArray(s.x)||!Array.isArray(s.y)||!s.x.length||s.x.length!==s.y.length)throw Error('Некорректный штрих.');count+=s.x.length;if(count>25000)throw Error('Слишком много точек.');if(s.x.some(x=>!Number.isFinite(x)||x<0||x>width)||s.y.some(y=>!Number.isFinite(y)||y<0||y>height))throw Error('Координаты за пределами холста.');}
+ for(const s of strokes){if(!s||!Array.isArray(s.x)||!Array.isArray(s.y)||!s.x.length||s.x.length!==s.y.length)throw Error('Некорректный штрих.');if(s.width!==undefined&&(!Number.isInteger(s.width)||s.width<2||s.width>12))throw Error('Некорректная толщина штриха.');count+=s.x.length;if(count>25000)throw Error('Слишком много точек.');if(s.x.some(x=>!Number.isFinite(x)||x<0||x>width)||s.y.some(y=>!Number.isFinite(y)||y<0||y>height))throw Error('Координаты за пределами холста.');}
  return {width,height,strokes};
 }
 export function validateLatex(value){if(typeof value!=='string'||!value.trim()||value.length>8000)throw Error('Введи LaTeX (до 8000 символов).');return value;}
