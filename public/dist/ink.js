@@ -9,7 +9,7 @@ const pad = get('pad'), ctx = pad.getContext('2d');
 const status = get('status'), preview = get('preview'), latex = get('latex');
 const pen = get('pen'), eraser = get('eraser'), undo = get('undo'), clear = get('clear');
 const recognize = get('recognize'), latexGet = get('latex-get'), copy = get('copy');
-const word = get('word');
+const word = get('word'), retry = get('recognize-retry');
 const select = get('select'), unselect = get('unselect'), collect = get('collect'), wordAll = get('word-all');
 const collectionList = get('collection-list'), collectionStatus = get('collection-status');
 let selection = null, anchor = null;
@@ -92,6 +92,7 @@ function update() {
     pen.disabled = eraser.disabled = select.disabled = locked();
     unselect.disabled = locked() || !selection || pointer !== null;
     recognize.disabled = busy || !configured || !activeStrokes().length || pointer !== null;
+    retry.disabled = recognize.disabled;
     recognize.textContent = selection ? 'Распознать выделенное' : 'Распознать формулу';
     get('selection-hint').textContent = selection ? `Выделено штрихов: ${activeStrokes().length}. Обведи формулу целиком.` : 'Одна формула — обычное распознавание. Несколько — выдели нужную прямоугольником целиком.';
     collect.disabled = busy || !latex.value.trim() || collection.length >= 50;
@@ -198,7 +199,7 @@ clear.onclick = () => { if (pointer !== null)
     return; if (document.documentElement.dataset.interfaceMode === 'simple' && strokes.length && !confirm('Очистить весь рисунок? Действие можно отменить.'))
     return; snapshot(); strokes = []; selection = null; changed(); redraw(); update(); };
 function showMath(xml) { preview.replaceChildren(safeMathML(xml)); }
-async function request(action, automatic = false) {
+async function request(action, automatic = false, variant = 'original') {
     if (busy || !configured || pointer !== null || (action === 'recognize' && (mode !== 'ink' || !activeStrokes().length)) || (action === 'recognize-photo' && (mode !== 'photo' || !photo.hasImage || photo.loading || photo.selecting)))
         return;
     cancelAuto();
@@ -208,7 +209,7 @@ async function request(action, automatic = false) {
     status.textContent = action !== 'preview' ? 'Локальное распознавание… При первом запуске модель загружается.' : 'Обновляем предпросмотр…';
     update();
     try {
-        const body = action === 'recognize' ? { width: pad.width, height: pad.height, strokes: activeStrokes() } : action === 'recognize-photo' ? photo.payload() : { latex: latex.value };
+        const body = action === 'recognize' ? { width: pad.width, height: pad.height, strokes: activeStrokes(), variant } : action === 'recognize-photo' ? photo.payload() : { latex: latex.value };
         const res = await fetch('/api/ink/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const data = await res.json();
         if (!res.ok)
@@ -233,7 +234,7 @@ async function request(action, automatic = false) {
             preview.textContent = 'Предпросмотр недоступен. LaTeX можно исправить и скопировать.';
             get('formula-options').open = true;
         }
-        status.textContent = action !== 'preview' ? `Распознано за ${data.seconds} сек. Проверь символы.` : 'Предпросмотр обновлён.';
+        status.textContent = action !== 'preview' ? `Распознано за ${data.seconds} сек.${variant === 'normalized' ? ' (усиление линий)' : ''} Проверь символы.` : 'Предпросмотр обновлён.';
     }
     catch (e) {
         if (requestedVersion === version)
@@ -248,6 +249,7 @@ async function request(action, automatic = false) {
     }
 }
 recognize.onclick = () => void request('recognize');
+retry.onclick = () => void request('recognize', false, 'normalized');
 latexGet.onclick = () => void request('preview');
 latex.oninput = () => { cancelAuto(); mathmlSource = ''; mathmlValue = ''; preview.textContent = 'LaTeX изменён. Нажми «Обновить предпросмотр».'; update(); };
 copy.onclick = async () => { try {

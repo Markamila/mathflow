@@ -31,6 +31,40 @@ def rasterize(request):
             draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill='black')
     return image
 
+def rasterize_normalized(request):
+    """Alternative inference image; preserve layout, make fine lines more visible.
+
+    The original rasterizer remains available for comparison. Uniform scaling
+    preserves relative positions of numerator, denominator, scripts and dots.
+    """
+    from PIL import Image, ImageDraw
+    from math import ceil
+    strokes = request['strokes']
+    points = [(x, y) for stroke in strokes for x, y in zip(stroke['x'], stroke['y'])]
+    left, top = min(x for x, y in points), min(y for x, y in points)
+    right, bottom = max(x for x, y in points), max(y for x, y in points)
+    span_x, span_y = right-left, bottom-top
+    # Fit an expression into a bounded rectangle without stretching its axes.
+    scale = min(144/max(span_y, 1), 720/max(span_x, 1), 4.0)
+    margin, aa = 24, 3
+    width = ceil(span_x*scale) + 2*margin + 1
+    height = ceil(span_y*scale) + 2*margin + 1
+    image = Image.new('L', (width*aa, height*aa), 255)
+    draw = ImageDraw.Draw(image)
+    for stroke in strokes:
+        pts = [(round(((x-left)*scale+margin)*aa), round(((y-top)*scale+margin)*aa))
+               for x, y in zip(stroke['x'], stroke['y'])]
+        # Reinforce very thin strokes, but limit heavy strokes so nearby
+        # characters are less likely to merge after shrinking.
+        pen_width = max(2.5, min(8.0, stroke.get('width', 4)*scale))
+        pixels = round(pen_width*aa)
+        if len(pts)>1:
+            draw.line(pts, fill=0, width=pixels, joint='curve')
+        radius = pixels/2
+        for x, y in (pts[0], pts[-1]):
+            draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=0)
+    return image.resize((width, height), Image.Resampling.LANCZOS).convert('RGB')
+
 def preview(latex):
     from latex2mathml.converter import convert
     return convert(latex)
@@ -54,7 +88,12 @@ def prepare_photo(request):
 
 def recognize(request):
     global model
-    image = prepare_photo(request) if request.get('action') == 'recognize-photo' else rasterize(request)
+    if request.get('action') == 'recognize-photo':
+        image = prepare_photo(request)
+    elif request.get('variant') == 'normalized':
+        image = rasterize_normalized(request)
+    else:
+        image = rasterize(request)
     if model is None:
         from paddleocr import FormulaRecognition
         model = FormulaRecognition(model_name='PP-FormulaNet-S',device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))))

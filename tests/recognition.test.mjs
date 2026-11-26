@@ -10,3 +10,4 @@ test('multiple formulas preserve order',()=>assert.deepEqual(validateFormulas(['
 test('multiple formula limits',()=>{for(const value of [[],[''],Array(51).fill('x')])assert.throws(()=>validateFormulas(value));});
 test('valid pen thickness is preserved',()=>{const drawn={...input,strokes:[{...input.strokes[0],width:8}]};assert.deepEqual(validateInk(drawn),drawn);});
 test('invalid pen thickness is rejected',()=>{for(const width of [0,13,3.5,'4',null])assert.throws(()=>validateInk({...input,strokes:[{...input.strokes[0],width}]}));});
+test('alternate recognition method passes through validation',()=>{assert.deepEqual(validateInk({...input,variant:'normalized'}),{...input,variant:'normalized'});assert.deepEqual(validateInk({...input,variant:'original'}),{...input,variant:'original'});assert.throws(()=>validateInk({...input,variant:'invalid'}));});
