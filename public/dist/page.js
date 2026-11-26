@@ -32,8 +32,8 @@ function redraw() { if (!image)
     const b = item.box;
     if (!b)
         continue;
-    ctx.strokeStyle = item.id === active ? '#d92d20' : '#5740d4';
-    ctx.fillStyle = item.id === active ? '#d92d20' : '#5740d4';
+    ctx.strokeStyle = item.id === active ? '#d92d20' : '#0062cc';
+    ctx.fillStyle = item.id === active ? '#d92d20' : '#0062cc';
     ctx.strokeRect(b.left, b.top, b.right - b.left, b.bottom - b.top);
     ctx.fillText(String(index + 1), b.left, Math.max(25, b.top));
 } if (drag) {

@@ -105,7 +105,7 @@ function update() {
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
     get('send-doc').disabled = busy || !latex.value.trim();
 }
-function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#dce2ff' : '#222c65'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
+function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#f4f4f6' : '#1d1d1f'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
     ctx.lineWidth = s.width ?? 4;
     const x = s.x[0], y = s.y[0];
     if (x === undefined || y === undefined)
@@ -122,8 +122,8 @@ function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle 
     }
 } if (selection) {
     ctx.save();
-    ctx.fillStyle = 'rgba(87,64,212,.08)';
-    ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : '#5740d4';
+    ctx.fillStyle = 'rgba(0,98,204,.10)';
+    ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : '#0062cc';
     ctx.lineWidth = 3;
     ctx.setLineDash([8, 5]);
     const { left, top, right, bottom } = selection;
@@ -333,7 +333,7 @@ get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
 setTheme(pref('theme') === 'dark');
 update();
-fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Локальный Python · CPU' : 'Не найден Python в .venv'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
+fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
 get('send-doc').onclick = () => { if (busy || !latex.value.trim())
     return; try {
     sessionStorage.setItem(accountKey('mathflow-incoming-latex'), latex.value);

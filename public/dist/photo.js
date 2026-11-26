@@ -114,7 +114,7 @@ export class PhotoInput {
         ctx.fillRect(0, bottom, this.canvas.width, this.canvas.height - bottom);
         ctx.fillRect(0, top, left, bottom - top);
         ctx.fillRect(right, top, this.canvas.width - right, bottom - top);
-        ctx.strokeStyle = '#5740d4';
+        ctx.strokeStyle = '#0062cc';
         ctx.lineWidth = Math.max(2, this.canvas.width / 350);
         ctx.setLineDash([ctx.lineWidth * 3, ctx.lineWidth * 2]);
         ctx.strokeRect(left, top, right - left, bottom - top);
