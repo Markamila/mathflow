@@ -12,10 +12,17 @@ export function validateInk(input){
  for(const s of strokes){if(!s||!Array.isArray(s.x)||!Array.isArray(s.y)||!s.x.length||s.x.length!==s.y.length)throw Error('Некорректный штрих.');if(s.width!==undefined&&(!Number.isInteger(s.width)||s.width<2||s.width>12))throw Error('Некорректная толщина штриха.');count+=s.x.length;if(count>25000)throw Error('Слишком много точек.');if(s.x.some(x=>!Number.isFinite(x)||x<0||x>width)||s.y.some(y=>!Number.isFinite(y)||y<0||y>height))throw Error('Координаты за пределами холста.');}
  return {width,height,strokes};
 }
+export function validatePhoto(input){
+ const image=input?.image;
+ if(typeof image!=='string'||!image.length||image.length>8_000_000||image.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(image))throw Error('Некорректное или слишком большое фото.');
+ const bytes=Buffer.from(image,'base64');
+ if(bytes.length<4||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes.toString('base64')!==image)throw Error('Ожидается изображение JPEG.');
+ return {image};
+}
 export function validateLatex(value){if(typeof value!=='string'||!value.trim()||value.length>8000)throw Error('Введи LaTeX (до 8000 символов).');return value;}
 export function validateFormulas(values){if(!Array.isArray(values)||!values.length||values.length>50)throw Error("Добавь от 1 до 50 формул.");return values.map(validateLatex);}
 let worker=null, pending=null, serial=0;
 function fail(child,message){if(worker!==child)return;worker=null;if(pending){const p=pending;pending=null;clearTimeout(p.timer);p.reject(Error(message));}child.kill();}
 function start(){if(worker)return worker;if(!configured())throw Error('Не найден Python в .venv.');const child=spawn(python,['-u',root+'recognition_worker.py'],{cwd:root,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,PYTHONIOENCODING:'utf-8'}});worker=child;child.stderr.on('data',data=>process.stderr.write(data));child.stdin.on('error',()=>fail(child,'Не удалось передать данные Python.'));child.on('error',e=>fail(child,'Не удалось запустить Python: '+e.message));child.on('exit',()=>fail(child,'Python завершился. Проверь сообщения терминала.'));createInterface({input:child.stdout}).on('line',line=>{if(worker!==child||!line.startsWith('MATHFLOW:'))return;let data;try{data=JSON.parse(line.slice(9));}catch{return;}if(!pending||data.id!==pending.id)return;const p=pending;pending=null;clearTimeout(p.timer);if(data.error)p.reject(Error(data.error));else p.resolve(data.result);});return child;}
-export async function runLocal(action,input){if(pending)throw Error('Дождись окончания текущего запроса.');const payload=action==='recognize'?validateInk(input):action==='word-all'?{formulas:validateFormulas(input?.formulas)}:{latex:validateLatex(input?.latex)};const child=start();return new Promise((resolve,reject)=>{const id=++serial;const timer=setTimeout(()=>fail(child,'Python не ответил вовремя. Проверь терминал и повтори.'),180000);pending={id,timer,resolve,reject};child.stdin.write(JSON.stringify({id,action,...payload})+'\n');});}
+export async function runLocal(action,input){if(pending)throw Error('Дождись окончания текущего запроса.');const payload=action==='recognize'?validateInk(input):action==='recognize-photo'?validatePhoto(input):action==='word-all'?{formulas:validateFormulas(input?.formulas)}:{latex:validateLatex(input?.latex)};const child=start();return new Promise((resolve,reject)=>{const id=++serial;const timer=setTimeout(()=>fail(child,'Python не ответил вовремя. Проверь терминал и повтори.'),180000);pending={id,timer,resolve,reject};child.stdin.write(JSON.stringify({id,action,...payload})+'\n');});}
 export function stopWorker(){if(worker)fail(worker,'Сервер остановлен.');}

@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {fitPhoto,cropBox} from '../public/dist/photo.js';
+import {validatePhoto} from '../recognition.mjs';
+test('photo scales proportionally without upscaling',()=>{assert.deepEqual(fitPhoto(4800,2400),{width:2400,height:1200});assert.deepEqual(fitPhoto(300,600),{width:300,height:600});});
+test('portrait image scales proportionally',()=>assert.deepEqual(fitPhoto(2000,4000),{width:1200,height:2400}));
+test('crop clamps edges and rounds outward',()=>assert.deepEqual(cropBox({left:-2,top:5.5,right:99.1,bottom:200},100,100),{x:0,y:5,width:100,height:95}));
+test('whole image and tiny selection',()=>{assert.deepEqual(cropBox(null,100,50),{x:0,y:0,width:100,height:50});assert.throws(()=>cropBox({left:1,top:1,right:2,bottom:4},100,100));});
+test('invalid image dimensions',()=>{for(const size of [0,-1,NaN,Infinity])assert.throws(()=>fitPhoto(size,100));});
+test('photo accepts only canonical JPEG base64 envelope',()=>{const image=Buffer.from([255,216,255,0]).toString('base64');assert.deepEqual(validatePhoto({image}),{image});for(const value of ['',null,'abc','AAAA','data:image/jpeg;base64,'+image,'A'.repeat(8_000_004)])assert.throws(()=>validatePhoto({image:value}));});

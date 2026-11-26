@@ -1,5 +1,6 @@
 """Local CPU recognition worker. JSON requests on stdin; tagged replies on stdout."""
 import json
+import io
 import base64
 import sys
 import tempfile
@@ -31,15 +32,33 @@ def preview(latex):
     from latex2mathml.converter import convert
     return convert(latex)
 
+def prepare_photo(request):
+    from PIL import Image, ImageOps
+    data = base64.b64decode(request['image'], validate=True)
+    if len(data) > 6_000_000:
+        raise ValueError('Слишком большое фото.')
+    with Image.open(io.BytesIO(data)) as source:
+        if source.format != 'JPEG' or max(source.size) > 2400:
+            raise ValueError('Ожидается JPEG не более 2400 пикселей по длинной стороне.')
+        if min(source.size) < 5:
+            raise ValueError('Выдели формулу целиком.')
+        gray = ImageOps.exif_transpose(source).convert('L')
+        low, high = gray.getextrema()
+        if high-low < 8:
+            raise ValueError('Область почти однотонная. Выдели формулу.')
+        gray = ImageOps.autocontrast(gray)
+        return ImageOps.expand(gray, border=24, fill=255).convert('RGB')
+
 def recognize(request):
     global model
+    image = prepare_photo(request) if request.get('action') == 'recognize-photo' else rasterize(request)
     if model is None:
         from paddleocr import FormulaRecognition
         model = FormulaRecognition(model_name='PP-FormulaNet-S',device='cpu',cpu_threads=4)
     start = perf_counter()
     with tempfile.TemporaryDirectory(prefix='mathflow-') as folder:
         path = Path(folder)/'formula.png'
-        rasterize(request).save(path)
+        image.save(path)
         result = next(iter(model.predict(input=str(path),batch_size=1)))
         data = result.json
         if callable(data):
@@ -62,7 +81,7 @@ if __name__ == '__main__':
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
-                if request['action']=='recognize':
+                if request['action'] in ('recognize','recognize-photo'):
                     result=recognize(request)
                 elif request['action']=='preview':
                     result={'mathml':preview(request['latex'])}
