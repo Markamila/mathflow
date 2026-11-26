@@ -136,13 +136,23 @@ def convert_mathml(xml):
 
 
 def docx_from_mathml(xml):
-    equation = convert_mathml(xml)
+    return docx_from_mathml_list([xml])
+
+
+def docx_from_mathml_list(expressions):
+    if not 1 <= len(expressions) <= 50:
+        raise ValueError("Добавь от 1 до 50 формул.")
     # Use the standard OOXML package; no external Word installation is needed.
     doc = ET.Element(f'{{{W}}}document')
     body = ET.SubElement(doc,f'{{{W}}}body')
-    para = ET.SubElement(body,f'{{{W}}}p')
-    mathpara=m('oMathPara',para)
-    mathpara.append(equation)
+    for index, xml in enumerate(expressions, 1):
+        try:
+            equation = convert_mathml(xml)
+        except ValueError as exc:
+            raise ValueError(f'Формула {index}: {exc}') from exc
+        para = ET.SubElement(body,f'{{{W}}}p')
+        mathpara=m('oMathPara',para)
+        mathpara.append(equation)
     sect=ET.SubElement(body,f'{{{W}}}sectPr')
     size=ET.SubElement(sect,f'{{{W}}}pgSz'); size.set(f'{{{W}}}w','11906'); size.set(f'{{{W}}}h','16838')
     content_types='''<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'''

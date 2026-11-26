@@ -67,6 +67,15 @@ if __name__ == '__main__':
                 elif request['action']=='word':
                     from word_export import docx_from_mathml
                     result={'docx':base64.b64encode(docx_from_mathml(preview(request['latex']))).decode('ascii')}
+                elif request['action']=='word-all':
+                    from word_export import docx_from_mathml_list
+                    expressions=[]
+                    for i, latex in enumerate(request['formulas'], 1):
+                        try:
+                            expressions.append(preview(latex))
+                        except Exception as exc:
+                            raise ValueError(f'Формула {i}: {exc}') from exc
+                    result={'docx':base64.b64encode(docx_from_mathml_list(expressions)).decode('ascii')}
                 else:
                     raise ValueError('Неизвестное действие.')
             reply={'id':request['id'],'result':result}
