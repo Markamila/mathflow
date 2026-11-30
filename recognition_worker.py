@@ -13,6 +13,7 @@ model = None
 text_model = None
 text_lang = None
 
+
 def rasterize(request):
     from PIL import Image, ImageDraw
     points = [(x, y) for s in request['strokes'] for x, y in zip(s['x'], s['y'])]
@@ -30,6 +31,7 @@ def rasterize(request):
         for x,y in (pts[0],pts[-1]):
             draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill='black')
     return image
+
 
 def rasterize_normalized(request):
     """Alternative inference image; preserve layout, make fine lines more visible.
@@ -65,9 +67,11 @@ def rasterize_normalized(request):
             draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=0)
     return image.resize((width, height), Image.Resampling.LANCZOS).convert('RGB')
 
+
 def preview(latex):
     from latex2mathml.converter import convert
     return convert(latex)
+
 
 def prepare_photo(request):
     from PIL import Image, ImageOps
@@ -86,6 +90,23 @@ def prepare_photo(request):
         gray = ImageOps.autocontrast(gray)
         return ImageOps.expand(gray, border=24, fill=255).convert('RGB')
 
+
+def prepare_model():
+    global model, text_model, text_lang
+    if os.environ.get('MATHFLOW_DESKTOP') == '1' and text_model is not None:
+        text_model = None
+        text_lang = None
+    if model is None:
+        from paddleocr import FormulaRecognition
+        model = FormulaRecognition(
+            model_name=os.environ.get('MATHFLOW_MODEL', 'PP-FormulaNet-S'),
+            device='cpu',
+            cpu_threads=max(1, min(4, int(os.environ.get('MATHFLOW_CPU_THREADS', '4'))))
+        )
+
+    return {'ready': True}
+
+
 def recognize(request):
     global model
     if request.get('action') == 'recognize-photo':
@@ -94,9 +115,9 @@ def recognize(request):
         image = rasterize_normalized(request)
     else:
         image = rasterize(request)
-    if model is None:
-        from paddleocr import FormulaRecognition
-        model = FormulaRecognition(model_name='PP-FormulaNet-S',device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))))
+
+    prepare_model()
+
     start = perf_counter()
     with tempfile.TemporaryDirectory(prefix='mathflow-') as folder:
         path = Path(folder)/'formula.png'
@@ -117,15 +138,23 @@ def recognize(request):
         reply['mathml'] = None
     return reply
 
-def recognize_text(request):
-    global text_model, text_lang
+
+def prepare_text(lang):
+    global text_model, text_lang, model
+    if os.environ.get('MATHFLOW_DESKTOP') == '1':
+        model = None
     from paddleocr import PaddleOCR
-    lang=request.get('lang','ru')
-    image=prepare_photo(request)
-    if text_model is None or text_lang!=lang:
-        text_model=None
-        text_model=PaddleOCR(lang=lang,device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))),use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
-        text_lang=lang
+    if text_model is None or text_lang != lang:
+        text_model = None
+        text_model = PaddleOCR(lang=lang,device='cpu',cpu_threads=max(1, min(4, int(os.environ.get("MATHFLOW_CPU_THREADS", "4")))),use_doc_orientation_classify=False,use_doc_unwarping=False,use_textline_orientation=False)
+        text_lang = lang
+    return {'ready': True}
+
+
+def recognize_text(request):
+    lang = request.get('lang','ru')
+    image = prepare_photo(request)
+    prepare_text(lang)
     with tempfile.TemporaryDirectory(prefix='mathflow-ocr-') as folder:
         path=Path(folder)/'text.png';image.save(path)
         result=next(iter(text_model.predict(str(path))))
@@ -136,13 +165,18 @@ def recognize_text(request):
         if not texts:raise ValueError('Текст не распознан. Введите его вручную.')
         return {'text':'\n'.join(str(t) for t in texts)}
 
+
 if __name__ == '__main__':
     for line in sys.stdin:
         request = {}
         try:
             request = json.loads(line)
             with redirect_stdout(sys.stderr):
-                if request['action'] in ('recognize','recognize-photo'):
+                if request['action']=='prepare-model':
+                    result=prepare_model()
+                elif request['action']=='prepare-text':
+                    result=prepare_text(request.get('lang','ru'))
+                elif request['action'] in ('recognize','recognize-photo'):
                     result=recognize(request)
                 elif request['action']=='recognize-text':
                     result=recognize_text(request)

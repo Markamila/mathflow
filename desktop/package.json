@@ -1,0 +1,23 @@
+{
+  "name": "mathflow-desktop",
+  "version": "2.0.0-beta.1",
+  "description": "Локальное распознавание и редактирование математических формул",
+  "author": "MathFlow",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --win dir --x64",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {"electron": "45.5.0", "electron-builder": "^26.0.0"},
+  "build": {
+    "appId": "com.mathflow.desktop",
+    "productName": "MathFlow",
+    "directories": {"output": "release"},
+    "files": ["main.cjs", "startup.html", "package.json"],
+    "extraResources": [{"from":"stage/core","to":"core"},{"from":"stage/python","to":"python"}],
+    "win": {"target": [{"target":"nsis","arch":["x64"]}]},
+    "nsis": {"oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true, "deleteAppDataOnUninstall": false, "artifactName": "MathFlow-Setup-${version}.${ext}"}
+  }
+}

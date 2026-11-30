@@ -1,0 +1,96 @@
+'use strict';
+const { app, BrowserWindow, Menu, dialog, session } = require('electron');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const PORT = 37642;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const token = randomBytes(32).toString('hex');
+const models = {
+  'PP-FormulaNet-S': 'Быстрая — PP-FormulaNet-S',
+  'PP-FormulaNet_plus-M': 'Сбалансированная — Plus-M (по умолчанию)',
+  'PP-FormulaNet_plus-L': 'Точная — Plus-L',
+  'UniMERNet': 'Альтернативная — UniMERNet'
+};
+let win, child, quitting = false, ready = false, preparing = false, model, logfile;
+const core = app.isPackaged ? path.join(process.resourcesPath, 'core') : path.resolve(__dirname, '..');
+const python = app.isPackaged ? path.join(process.resourcesPath, 'python', 'python.exe') : path.join(core, '.venv', 'Scripts', 'python.exe');
+const preferences = () => path.join(app.getPath('userData'), 'desktop-settings.json');
+function readModel() {
+  try { const name = JSON.parse(fs.readFileSync(preferences(), 'utf8')).model; if (Object.hasOwn(models, name)) return name; } catch {}
+  return 'PP-FormulaNet_plus-M';
+}
+function log(s) { try { fs.appendFileSync(logfile, s); } catch {} }
+function localURL(url) { try { return new URL(url).origin === ORIGIN; } catch { return false; } }
+function openEditor() { if (win && !win.isDestroyed()) return win.loadURL(ORIGIN + '/ink'); }
+function showError(title, err) { const opts={type:'error',title,message:title,detail:String(err) + '\nЖурнал: ' + logfile}; return win && !win.isDestroyed() ? dialog.showMessageBox(win,opts) : dialog.showMessageBox(opts); }
+async function prepare(action = 'prepare-model', lang) {
+  if (!ready || preparing || quitting) return;
+  preparing = true;
+  win.setTitle('MathFlow — подготовка модели');
+  try {
+    const response = await fetch(ORIGIN + '/api/desktop/prepare', {method:'POST', headers:{'Content-Type':'application/json','X-MathFlow-Desktop':token,'Origin':ORIGIN}, body:JSON.stringify({action,lang}), signal:AbortSignal.timeout(31*60*1000)});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || `HTTP ${response.status}`);
+    if (action === 'prepare-text' && !quitting) await dialog.showMessageBox(win,{type:'info',message:'Модели распознавания текста подготовлены.'});
+  } catch (e) { if (!quitting) await showError('Не удалось подготовить модель. Проверьте интернет и повторите попытку в меню «Распознавание».',e.message); }
+  finally { preparing = false; if (win && !win.isDestroyed()) win.setTitle('MathFlow Desktop'); }
+}
+function menu() {
+  const items = Object.entries(models).map(([key,label]) => ({label,type:'radio',checked:key===model,click:async()=>{
+    if (key===model) return;
+    if (preparing) { await dialog.showMessageBox(win,{message:'Дождитесь окончания подготовки модели.'}); menu(); return; }
+    const result = await dialog.showMessageBox(win,{type:'question',message:'Сменить модель и перезапустить MathFlow?',detail:'Сохранённые документы останутся на компьютере. Завершите текущую работу перед перезапуском.',buttons:['Отмена','Перезапустить'],defaultId:0,cancelId:0});
+    if (result.response!==1) {menu();return;}
+    try {fs.writeFileSync(preferences(),JSON.stringify({model:key},null,2)); app.relaunch(); app.quit();} catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
+  }}));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    {label:'MathFlow',submenu:[{label:'Рукописный ввод',click:()=>win.loadURL(ORIGIN+'/ink')},{label:'Документы',click:()=>win.loadURL(ORIGIN+'/')},{label:'Сканирование',click:()=>win.loadURL(ORIGIN+'/page')},{type:'separator'},{label:'Выход',role:'quit'}]},
+    {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Скачать модели текста (русский)',click:()=>prepare('prepare-text','ru')},{label:'Скачать модели текста (английский)',click:()=>prepare('prepare-text','en')}]},
+    {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]}
+  ]));
+}
+async function launch() {
+  model=readModel(); logfile=path.join(app.getPath('userData'),'desktop.log');
+  try { if(fs.statSync(logfile).size>5_000_000) fs.renameSync(logfile,logfile+'.old'); } catch {}
+  const ses = session.fromPartition('persist:mathflow-desktop');
+  ses.setPermissionRequestHandler((wc,permission,callback)=>callback(permission==='clipboard-sanitized-write' && localURL(wc?.getURL())));
+  ses.setPermissionCheckHandler((_wc,permission,origin)=>permission==='clipboard-sanitized-write' && localURL(origin));
+  ses.on('will-download',(_event,item)=>{item.setSaveDialogOptions({title:'Сохранить файл MathFlow',defaultPath:path.join(app.getPath('downloads'),path.basename(item.getFilename()))});});
+  ses.webRequest.onBeforeRequest((details,cb)=>{let allowed=false;try{allowed=localURL(details.url)||['file:','data:','blob:','about:'].includes(new URL(details.url).protocol);}catch{}cb({cancel:!allowed});});
+  ses.webRequest.onBeforeSendHeaders((details,cb)=>{if(localURL(details.url))details.requestHeaders['X-MathFlow-Desktop']=token;cb({requestHeaders:details.requestHeaders});});
+  win=new BrowserWindow({width:1350,height:900,minWidth:800,minHeight:600,backgroundColor:'#f5f6f6',title:'MathFlow Desktop',webPreferences:{session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  win.webContents.on('will-navigate',(e,url)=>{if(!localURL(url))e.preventDefault();});
+  await win.loadFile(path.join(__dirname,'startup.html'));
+  if(!fs.existsSync(python)) throw Error('Не найден Python: '+python);
+  // No inherited cloud credentials, external binding, or Python import overrides.
+  const env={...process.env};
+  for(const key of Object.keys(env)) if(/^(GOOGLE_CLIENT_|MATHFLOW_|PYTHON|PADDLE_PDX_|RENDER_EXTERNAL_URL$|NODE_OPTIONS$)/i.test(key)) delete env[key];
+  Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,MATHFLOW_PYTHON:python,MATHFLOW_MODEL:model,MATHFLOW_CPU_THREADS:'4',HOST:'127.0.0.1',PORT:String(PORT),PYTHONNOUSERSITE:'1',PYTHONUTF8:'1',PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK:'True'});
+  if(app.isPackaged) env.PYTHONHOME=path.dirname(python);
+  child=spawn(process.execPath,[path.join(core,'server.mjs')],{cwd:core,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
+  child.stdout.on('data',b=>log(b)); child.stderr.on('data',b=>log(b));
+  child.on('error',e=>log(String(e))); child.stdin.on('error',()=>{});
+  child.on('exit',(code)=>{ready=false;if(!quitting){showError('Локальный сервер остановился',`Код: ${code}`);}});
+  let ok=false;
+  for(let i=0;i<100&&!quitting;i++) {
+    if(child.exitCode!==null)break;
+    try {const r=await fetch(ORIGIN+'/health',{headers:{'X-MathFlow-Desktop':token},signal:AbortSignal.timeout(500)});if(r.ok&&(await r.json()).desktopToken===token){ok=true;break;}}catch{}
+    await new Promise(r=>setTimeout(r,250));
+  }
+  if(!ok)throw Error('Локальный сервер не запустился. Возможно, занят порт '+PORT+'.');
+  if(quitting)return;
+  ready=true;
+  // The first launch downloads model weights; later launches use the local cache.
+  await prepare();
+  if(!quitting){menu();await openEditor();}
+}
+if(!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
+  app.whenReady().then(launch).catch(async e=>{if(!quitting){await showError('Ошибка запуска MathFlow',e.message);app.quit();}});
+  app.on('window-all-closed',()=>app.quit());
+  app.on('before-quit',e=>{if(quitting)return;quitting=true;if(child&&child.exitCode===null){e.preventDefault();const timer=setTimeout(()=>{child.kill();app.quit();},4000);child.once('exit',()=>{clearTimeout(timer);app.quit();});child.stdin.end();}});
+}

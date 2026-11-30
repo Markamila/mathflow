@@ -2,17 +2,20 @@ import {createAuth} from './auth.mjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {timingSafeEqual,createHash} from 'node:crypto';
-try{process.loadEnvFile(new URL('./.env',import.meta.url));}catch(e){if(e.code!=='ENOENT')throw e;}
+const desktop=process.env.MATHFLOW_DESKTOP==='1';
+const desktopToken=process.env.MATHFLOW_DESKTOP_TOKEN||'';
+if(desktop&&!/^[a-f0-9]{64}$/.test(desktopToken))throw Error('Missing desktop token');
+if(!desktop)try{process.loadEnvFile(new URL('./.env',import.meta.url));}catch(e){if(e.code!=='ENOENT')throw e;}
 const {configured,runLocal,stopWorker}=await import('./recognition.mjs');
 const files={'/login.css':['login.css','text/css; charset=utf-8'],'/dist/account-storage.js':['dist/account-storage.js','text/javascript; charset=utf-8'],'/dist/mathml.js':['dist/mathml.js','text/javascript; charset=utf-8'],'/dist/stabilize.js':['dist/stabilize.js','text/javascript; charset=utf-8'],'/page':['page.html','text/html; charset=utf-8'],'/page.css':['page.css','text/css; charset=utf-8'],'/dist/page.js':['dist/page.js','text/javascript; charset=utf-8'],'/dist/page-layout.js':['dist/page-layout.js','text/javascript; charset=utf-8'],'/dist/export-client.js':['dist/export-client.js','text/javascript; charset=utf-8'],'/dist/doc-export.js':['dist/doc-export.js','text/javascript; charset=utf-8'],'/accessibility.css':['accessibility.css','text/css; charset=utf-8'],'/dist/accessibility.js':['dist/accessibility.js','text/javascript; charset=utf-8'],'/':['index.html','text/html; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/ink':['ink.html','text/html; charset=utf-8'],'/ink.css':['ink.css','text/css; charset=utf-8'],'/dist/library.js':['dist/library.js','text/javascript; charset=utf-8'],'/dist/library-ui.js':['dist/library-ui.js','text/javascript; charset=utf-8'],'/dist/photo.js':['dist/photo.js','text/javascript; charset=utf-8'],'/dist/selection.js':['dist/selection.js','text/javascript; charset=utf-8'],'/dist/ink.js':['dist/ink.js','text/javascript; charset=utf-8'],'/dist/document.js':['dist/document.js','text/javascript; charset=utf-8'],'/dist/app.js':['dist/app.js','text/javascript; charset=utf-8'],'/dist/parser.js':['dist/parser.js','text/javascript; charset=utf-8'],'/dist/render.js':['dist/render.js','text/javascript; charset=utf-8']};
 const port=Number(process.env.PORT||3000);
-const host=process.env.HOST||'127.0.0.1';
+const host=desktop?'127.0.0.1':process.env.HOST||'127.0.0.1';
 const origins=new Set(['http://localhost:'+port,'http://127.0.0.1:'+port]);
-for(const value of [process.env.RENDER_EXTERNAL_URL,process.env.MATHFLOW_PUBLIC_ORIGIN]){
+for(const value of desktop?[]:[process.env.RENDER_EXTERNAL_URL,process.env.MATHFLOW_PUBLIC_ORIGIN]){
  if(value) origins.add(new URL(value).origin);
 }
-const auth=createAuth({clientId:process.env.GOOGLE_CLIENT_ID,clientSecret:process.env.GOOGLE_CLIENT_SECRET,origin:new URL(process.env.MATHFLOW_PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:'+port).origin});
-const accessPassword=process.env.MATHFLOW_ACCESS_PASSWORD||'';
+const auth=createAuth({clientId:desktop?'':process.env.GOOGLE_CLIENT_ID,clientSecret:desktop?'':process.env.GOOGLE_CLIENT_SECRET,origin:desktop?'http://127.0.0.1:'+port:new URL(process.env.MATHFLOW_PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:'+port).origin});
+const accessPassword=desktop?'':process.env.MATHFLOW_ACCESS_PASSWORD||'';
 const expectedAuth='Basic '+Buffer.from('mathflow:'+accessPassword).toString('base64');
 const hash=s=>createHash('sha256').update(s).digest();
 const authorized=req=>!accessPassword||timingSafeEqual(hash(req.headers.authorization||''),hash(expectedAuth));
@@ -22,12 +25,19 @@ let windowStart=Date.now(),recognitionCount=0;
 const accountCounts=new Map();
 
 process.on('exit',stopWorker);
+if(desktop){process.stdin.resume();process.stdin.on('end',()=>{stopWorker();process.exit(0);});}
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{stopWorker();process.exit(0);});
 const send=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj));};
 let busy=false;
 createServer(async(req,res)=>{
  const path=req.url?.split('?')[0];
- if(path==='/health'&&req.method==='GET'){send(res,200,{ok:true});return;}
+ if(desktop&&(req.headers.host!=='127.0.0.1:'+port||!timingSafeEqual(hash(String(req.headers['x-mathflow-desktop']||'')),hash(desktopToken)))){send(res,403,{error:'Доступ только из MathFlow Desktop.'});return;}
+ if(path==='/health'&&req.method==='GET'){send(res,200,desktop?{ok:true,desktopToken}:{ok:true});return;}
+ if(desktop&&path==='/api/desktop/prepare'&&req.method==='POST'){
+  if(busy){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
+  busy=true;
+  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>1024){send(res,413,{error:'Запрос слишком большой.'});return;}}const input=JSON.parse(body);if(!['prepare-model','prepare-text'].includes(input.action))throw Error('Неизвестная модель.');send(res,200,await runLocal(input.action,input));}catch(e){send(res,400,{error:e.message||'Ошибка подготовки модели.'});}finally{busy=false;}return;
+ }
  if(await auth.handle(req,res,path))return;
  const user=auth.getUser(req);
  if(auth.enabled&&!user&&path!=='/login.css'){if(path?.startsWith('/api/')){send(res,401,{error:'Войдите через Google повторно.'});}else{res.writeHead(303,{'Location':'/login','Cache-Control':'no-store'});res.end();}return;}
@@ -49,5 +59,5 @@ createServer(async(req,res)=>{
   }catch(e){send(res,400,{error:e.message||'Ошибка распознавания.'});}finally{busy=false;}return;
  }
  const file=files[path];if(req.method!=='GET'||!Array.isArray(file)){res.writeHead(404);res.end('Not found');return;}
- try{let body=await readFile(new URL('./public/'+file[0],import.meta.url));if(user&&file[1].startsWith('text/html'))body=auth.decorate(body.toString('utf8'),user);res.writeHead(200,{'Content-Type':file[1],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(body);}catch{res.writeHead(500);res.end('Build missing. Run npm run build.');}
+ try{let body=await readFile(new URL('./public/'+file[0],import.meta.url));if(file[1].startsWith('text/html')){if(user)body=auth.decorate(body.toString('utf8'),user);if(desktop)body=body.toString('utf8').replaceAll('Изображение обрабатывается сервером MathFlow.','Изображение обрабатывается на вашем компьютере.').replaceAll('Распознавание выполняется на процессоре сервера MathFlow.','Распознавание выполняется на вашем компьютере.');}res.writeHead(200,{'Content-Type':file[1],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(body);}catch{res.writeHead(500);res.end('Build missing. Run npm run build.');}
 }).listen(port,host,()=>console.log(`MathFlow: http://${host}:${port}/ink`));
