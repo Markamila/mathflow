@@ -1,3 +1,4 @@
+import { VisualEditor } from './visual-editor.js';
 import { initTour } from './tour.js';
 import { accountKey } from './account-storage.js';
 import { safeMathML } from './mathml.js';
@@ -100,6 +101,7 @@ function update() {
     wordAll.disabled = busy || !configured || !collection.length;
     latexGet.disabled = busy || !configured || !latex.value.trim();
     latex.disabled = busy;
+    get('visual-open').disabled = busy || !configured || !latex.value.trim() || pointer !== null || photo.selecting || photo.loading;
     copy.disabled = busy || !latex.value.trim();
     word.disabled = busy || !configured || !latex.value.trim();
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
@@ -380,4 +382,30 @@ if (location.hash === '#library' || location.hash === '#library-options')
     openLibrary('all');
 initTour(() => { settingsPanel.open = false; if (libraryDialog.open)
     libraryDialog.close(); });
+// Editing is transactional: the current result is unchanged until server preview succeeds.
+const visualEditor = new VisualEditor(async (value) => {
+    const res = await fetch('/api/ink/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ latex: value }) });
+    let data;
+    try {
+        data = await res.json();
+    }
+    catch {
+        throw Error(`Сервер не вернул результат (HTTP ${res.status}).`);
+    }
+    if (!res.ok || typeof data.mathml !== 'string')
+        throw Error(data.error || 'Не удалось проверить формулу.');
+    const math = safeMathML(data.mathml);
+    const xml = new XMLSerializer().serializeToString(math);
+    cancelAuto();
+    version++;
+    latex.value = value;
+    preview.replaceChildren(math);
+    mathmlSource = value;
+    mathmlValue = xml;
+    library.record(value, xml);
+    status.textContent = 'Формула исправлена. Проверьте результат перед экспортом.';
+    update();
+}, () => { get('formula-options').open = true; latex.focus({ preventScroll: true }); });
+get('visual-open').onclick = () => { if (busy || !configured || !latex.value.trim() || pointer !== null || photo.selecting || photo.loading)
+    return; cancelAuto(); settingsPanel.open = false; visualEditor.open(latex.value); };
 //# sourceMappingURL=ink.js.map

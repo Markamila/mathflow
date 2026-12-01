@@ -34,7 +34,7 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  }
  for(const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g))await checkAsset(new URL(m[1],origin).href,'js');
  for(const m of html.matchAll(/<link\b[^>]*\bhref="([^"]+)"[^>]*>/g))await checkAsset(new URL(m[1],origin).href,'css');
- assert.ok(seen.has(origin+'/dist/tour.js'),'Tutorial module must be in the HTTP graph');
+ for(const name of ['tour','visual-editor','visual-formula'])assert.ok(seen.has(origin+'/dist/'+name+'.js'),name+' module must be in the HTTP graph');
 
  for(const [path,target] of [['/','/ink'],['/page','/ink#photo']]){const r=await fetch(origin+path,{headers,redirect:'manual'});assert.equal(r.status,302);assert.equal(r.headers.get('location'),target);}
  assert.equal((await fetch(origin+'/api/ink/word-document',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,404);

@@ -124,3 +124,27 @@ body.ink-screen.single-workspace>main {scrollbar-gutter:stable}
 .tour-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
 .tour-actions button {min-height:44px;flex:1 1 auto}
 :root[data-contrast=high] :is(.tour-example,.tour-tip,.library-dialog.tour-dialog) {background:var(--bg);color:var(--fg);border-color:var(--line)}
+/* Visual correction: modal, no movement of the workspace. */
+.single-workspace .visual-open {width:100%;margin:0 0 10px;min-height:44px;font-weight:650}
+.single-workspace .visual-dialog {width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+.visual-content {padding:16px;line-height:1.45}
+.visual-content>p {margin:0 0 12px}
+.visual-math {min-height:130px;display:flex;align-items:center;justify-content:center;overflow:auto;padding:18px;border:1px solid var(--workspace-line);background:var(--mf-raised);font-size:2rem}
+.visual-math math {color:inherit;min-width:max-content;margin:auto;user-select:none}
+.visual-token {cursor:pointer;}
+.visual-token:hover {background:#86a99766}
+.visual-token.visual-selected {background:#86a99788;outline:2px solid currentColor;outline-offset:1px}
+.visual-nav {display:flex;align-items:center;gap:10px;justify-content:center;margin:10px 0}
+.visual-nav strong {text-align:center;flex:1;font-size:.95rem}
+.visual-edit {display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:14px}
+.visual-edit label {margin:0;flex:1 1 125px;font-size:.9rem}
+.visual-edit input,.visual-edit select {display:block;width:100%;font:inherit;color:inherit;background:var(--mf-surface);border:1px solid var(--workspace-line);border-radius:4px;min-height:44px;padding:7px;margin-top:4px}
+.visual-content button {min-height:44px}
+.visual-keys h3 {font-size:.9rem;margin:12px 0 5px}
+.visual-key-row {display:flex;flex-wrap:wrap;gap:5px}
+.visual-key-row button {min-width:44px;min-height:44px;font-size:1.05rem;padding:5px 10px}
+.visual-footer {margin-top:12px;padding-top:12px;border-top:1px solid var(--workspace-line)}
+.visual-footer .primary {flex:1 1 180px}
+#visual-message {margin:12px 0 0;min-height:1.5em}
+:root[data-contrast=high] .visual-math {background:var(--bg);color:var(--fg);border-color:var(--line)}
+:root[data-contrast=high] .visual-token.visual-selected {outline:3px solid currentColor;background:transparent}
