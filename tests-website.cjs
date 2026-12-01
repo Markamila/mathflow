@@ -1,0 +1,4 @@
+const assert=require('node:assert/strict');
+const {chooseRelease}=require('./docs/assets/site.js');
+const rel=(v,draft=false,complete=true)=>({tag_name:`v${v}`,draft,assets:[{name:`MathFlow-Setup-${v}.exe`,state:'uploaded',size:350000000},...(complete?[{name:`MathFlow-Setup-${v}.exe.sha256`,state:'uploaded'},{name:`MathFlow-Setup-${v}.exe.update.json`,state:'uploaded'}]:[])]});
+assert.equal(chooseRelease([]),null);assert.equal(chooseRelease([rel('2.0.0-rc.2',true),rel('2.0.0-rc.3',false,false)]),null);assert.equal(chooseRelease([rel('2.0.0-rc.2'),rel('2.0.0')]).version,'2.0.0');assert.equal(chooseRelease([rel('2.0.0-rc.10'),rel('2.0.0-rc.2')]).version,'2.0.0-rc.10');assert.equal(chooseRelease([rel('2.0.0-rc.2')]).url,'https://github.com/Markamila/mathflow/releases/download/v2.0.0-rc.2/MathFlow-Setup-2.0.0-rc.2.exe');assert.equal(chooseRelease([rel('evil')]),null);console.log('6 release selection checks passed');
