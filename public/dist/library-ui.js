@@ -1,6 +1,24 @@
 import { accountKey } from './account-storage.js';
 import { postJson } from './export-client.js';
 import { safeMathML } from './mathml.js';
+import { parseVisual, targets } from './visual-formula.js';
+// Offline display only: never rewrite stored LaTeX or invent unsupported symbols.
+export function formulaPreview(latex) {
+    if (latex.length > 512)
+        throw Error('Слишком длинная формула для списка');
+    const tree = parseVisual(latex);
+    if (targets(tree).some(t => t.blank))
+        throw Error('Неполная формула');
+    const ns = 'http://www.w3.org/1998/Math/MathML';
+    const render = (part) => { const node = document.createElementNS(ns, part.tag); if (part.text !== undefined)
+        node.textContent = part.text; if (part.tag === 'mspace')
+        node.setAttribute('width', '0.25em'); for (const child of part.children)
+        node.append(render(child)); return node; };
+    const math = document.createElementNS(ns, 'math');
+    math.setAttribute('display', 'block');
+    math.append(render(tree));
+    return math;
+}
 import { LIBRARY_KEY, emptyLibrary, readLibrary, putEntry, historyEntry, filterEntries, addToQueue, validLatex, matchingEntry, toggleFormulaFavorite } from './library.js';
 const get = (id) => document.getElementById(id);
 export class FormulaLibrary {
@@ -117,6 +135,24 @@ export class FormulaLibrary {
     } }
     queueRemove(index) { this.commit({ ...this.state, queue: this.state.queue.filter((_, i) => i !== index) }); this.hooks.queueChanged(); }
     button(label, fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; }
+    fillPreview(target, latex) {
+        target.removeAttribute('title');
+        try {
+            const xml = this.recentMath.get(latex);
+            if (xml) {
+                try {
+                    target.replaceChildren(safeMathML(xml));
+                    return;
+                }
+                catch { }
+            }
+            target.replaceChildren(formulaPreview(latex));
+        }
+        catch {
+            target.textContent = latex;
+            target.title = 'LaTeX — откройте формулу для полного предпросмотра';
+        }
+    }
     renderRecent() {
         const list = get('recent-list');
         if (!list)
@@ -130,17 +166,7 @@ export class FormulaLibrary {
             b.setAttribute('aria-label', 'Открыть формулу: ' + (e.title || e.latex));
             const formula = document.createElement('span');
             formula.className = 'recent-expression';
-            const xml = this.recentMath.get(e.latex);
-            if (xml) {
-                try {
-                    formula.append(safeMathML(xml));
-                }
-                catch {
-                    formula.textContent = e.latex;
-                }
-            }
-            else
-                formula.textContent = e.latex;
+            this.fillPreview(formula, e.latex);
             const meta = document.createElement('span');
             meta.className = 'recent-meta';
             meta.textContent = (e.favorite ? '★ · ' : '') + new Date(e.updatedAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -177,10 +203,15 @@ export class FormulaLibrary {
             this.resetSelection(); this.commit({ ...this.state, entries: this.state.entries.filter(x => x.id !== e.id) }); this.message('Формула удалена.'); }));
         const display = document.createElement('div');
         display.className = 'library-preview';
+        this.fillPreview(display, e.latex);
         const show = this.button('Показать формулу', () => { if (this.hooks.busy())
             return; show.disabled = true; void postJson('/api/ink/preview', { latex: e.latex }).then(r => r.json()).then(d => display.replaceChildren(safeMathML(d.mathml))).catch(err => { display.textContent = String(err); }).finally(() => { show.disabled = false; }); });
         actions.prepend(show);
-        item.append(title, meta, display, code, actions);
+        const source = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'LaTeX';
+        source.append(summary, code);
+        item.append(title, meta, display, source, actions);
         this.list.append(item);
     } if (!entries.length) {
         const p = document.createElement('p');

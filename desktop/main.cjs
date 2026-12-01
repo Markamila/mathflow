@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Menu, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, session, ipcMain, nativeTheme, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,6 +20,9 @@ let win, child, updater, quitting = false, ready = false, preparing = false, mod
 const core = app.isPackaged ? path.join(process.resourcesPath, 'core') : path.resolve(__dirname, '..');
 const python = app.isPackaged ? path.join(process.resourcesPath, 'python', 'python.exe') : path.join(core, '.venv', 'Scripts', 'python.exe');
 const preferences = () => path.join(app.getPath('userData'), 'desktop-settings.json');
+const themeFile=()=>path.join(app.getPath('userData'),'startup-theme.json');
+function startupTheme(){try{const t=JSON.parse(fs.readFileSync(themeFile(),'utf8')).theme;if(t==='dark'||t==='light')return t;}catch{}return nativeTheme.shouldUseDarkColors?'dark':'light';}
+async function about(){const result=await dialog.showMessageBox(win,{type:'info',title:'О MathFlow',message:`MathFlow ${app.getVersion()}`,detail:'Разработчик: MathFlow (Markamila)\nЛокальное распознавание и редактирование математических формул.\nОфициальный сайт и исходный код доступны по ссылкам ниже.',buttons:['Закрыть','Сайт','GitHub'],defaultId:0,cancelId:0});if(result.response===1)await shell.openExternal('https://markamila.github.io/mathflow/');if(result.response===2)await shell.openExternal('https://github.com/Markamila/mathflow');}
 function readModel() {
   try { const name = JSON.parse(fs.readFileSync(preferences(), 'utf8')).model; if (Object.hasOwn(models, name)) return name; } catch {}
   const name=resources(os.totalmem(),os.freemem()).recommended;
@@ -57,7 +60,7 @@ function menu() {
     try {fs.writeFileSync(preferences(),JSON.stringify({model:key},null,2)); app.relaunch(); app.quit();} catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
   }}));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'MathFlow',submenu:[{label:'Рабочее пространство',click:()=>win.focus()},{type:'separator'},{label:'Выход',role:'quit'}]},
+    {label:'MathFlow',submenu:[{label:'Рабочее пространство',click:()=>win.focus()},{label:'О программе',click:()=>void about().catch(e=>log(String(e)+'\n'))},{type:'separator'},{label:'Выход',role:'quit'}]},
     {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Ресурсы компьютера',click:()=>resourceDialog()}]},
     {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]},
     {label:'Обновления',submenu:[{label:'Проверить обновления',click:()=>updater?.run(true)},{label:'Проверять при запуске',type:'checkbox',checked:updater?.automatic!==false,click:item=>{try{updater?.setAutomatic(item.checked);}catch(e){showError('Не удалось сохранить настройки обновлений',e.message);menu();}}},{type:'separator'},{label:'Версия '+app.getVersion(),enabled:false}]}
@@ -72,10 +75,16 @@ async function launch() {
   ses.on('will-download',(_event,item)=>{item.setSaveDialogOptions({title:'Сохранить файл MathFlow',defaultPath:path.join(app.getPath('downloads'),path.basename(item.getFilename()))});});
   ses.webRequest.onBeforeRequest((details,cb)=>{let allowed=false;try{allowed=localURL(details.url)||['file:','data:','blob:','about:'].includes(new URL(details.url).protocol);}catch{}cb({cancel:!allowed});});
   ses.webRequest.onBeforeSendHeaders((details,cb)=>{if(localURL(details.url))details.requestHeaders['X-MathFlow-Desktop']=token;cb({requestHeaders:details.requestHeaders});});
-  win=new BrowserWindow({width:1350,height:900,minWidth:800,minHeight:600,backgroundColor:'#f5f6f6',title:'MathFlow Desktop',icon:path.join(__dirname,'icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+  win=new BrowserWindow({width:1350,height:900,minWidth:800,minHeight:600,backgroundColor:startupTheme()==='dark'?'#222725':'#f5f6f6',title:'MathFlow Desktop',icon:path.join(__dirname,'icon.ico'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(e,url)=>{if(!localURL(url))e.preventDefault();});
-  await win.loadFile(path.join(__dirname,'startup.html'));
+  win.removeMenu();
+  ipcMain.on('mathflow-theme-changed',(event,theme)=>{
+    // Accept only the main frame of this window, never a remote or startup page.
+    if(!win||win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!localURL(event.senderFrame?.url)||!['light','dark'].includes(theme))return;
+    try{fs.writeFileSync(themeFile(),JSON.stringify({theme}));}catch(e){log(String(e)+'\n');}
+  });
+  await win.loadFile(path.join(__dirname,'startup.html'),{query:{theme:startupTheme()}});
   startupStatus({message:'Запускаем локальный сервер…',percent:null});
   if(!fs.existsSync(python)) throw Error('Не найден Python: '+python);
   // No inherited cloud credentials, external binding, or Python import overrides.
@@ -98,7 +107,7 @@ async function launch() {
   ready=true;
   // The first launch downloads model weights; later launches use the local cache.
   await prepare();
-  if(!quitting){updater=createUpdater({window:()=>win,log,canInstall:()=>!preparing&&!quitting});menu();await openEditor();if(!quitting)void updater.run();}
+  if(!quitting){updater=createUpdater({window:()=>win,log,canInstall:()=>!preparing&&!quitting});menu();win.setMenu(Menu.getApplicationMenu());await openEditor();if(!quitting)void updater.run();}
 }
 if(!app.requestSingleInstanceLock()) app.quit();
 else {

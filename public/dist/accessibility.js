@@ -81,7 +81,7 @@ export function initDisplay() {
         mode.value = settings.mode;
         size.value = profile.size;
         contrast.checked = profile.contrast;
-        size.options[0].textContent = settings.mode === 'simple' ? 'Обычный (18)' : 'Обычный (16)';
+        size.options[0].textContent = settings.mode === 'simple' ? 'Обычный (18)' : 'Обычный (17)';
         document.documentElement.dataset.interfaceMode = settings.mode;
         document.documentElement.dataset.displaySize = profile.size;
         document.documentElement.dataset.contrast = profile.contrast ? 'high' : 'normal';

@@ -148,3 +148,10 @@ body.ink-screen.single-workspace>main {scrollbar-gutter:stable}
 #visual-message {margin:12px 0 0;min-height:1.5em}
 :root[data-contrast=high] .visual-math {background:var(--bg);color:var(--fg);border-color:var(--line)}
 :root[data-contrast=high] .visual-token.visual-selected {outline:3px solid currentColor;background:transparent}
+
+/* 2.0: slightly larger default type; keep accessibility profiles and layout. */
+:root[data-interface-mode=standard][data-display-size=normal]:has(body.single-workspace){font-size:17px}
+.single-workspace .tools button,.single-workspace .recent-entry{min-height:44px}
+.single-workspace .recent-meta{font-size:.86rem}
+.single-workspace .library-preview{min-height:2.5em;overflow:auto;padding:8px 0;font-size:1.25rem;overflow-wrap:anywhere}
+.single-workspace .lib-item details{margin:6px 0}
