@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,createHash} from 'node:crypto';
+import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const u=require('../desktop/updates.cjs');
+const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+const pem=publicKey.export({type:'spki',format:'pem'});
+const content=Buffer.from('test installer bytes, not executable');
+const payload=(version='2.0.0-rc.3')=>({schema:1,repository:u.REPO,platform:'win32-x64',version,filename:u.names(version).installer,size:content.length,sha256:createHash('sha256').update(content).digest('hex')});
+const release=(v,draft=false)=>({tag_name:'v'+v,draft,prerelease:v.includes('-'),assets:Object.values(u.names(v)).map(name=>({name,state:'uploaded'}))});
+const json=x=>new Response(JSON.stringify(x));
+async function withFolder(fn){const folder=await mkdtemp(join(tmpdir(),'mathflow-updates-test-'));try{await fn(folder);}finally{await rm(folder,{recursive:true,force:true});}}
+test('Update version ordering rejects downgrades and stable channel excludes prereleases',()=>{
+  assert.equal(u.compare('2.0.0-rc.10','2.0.0-rc.2'),1);assert.equal(u.compare('2.0.0','2.0.0-rc.10'),1);
+  const releases=['2.0.0-rc.1','2.0.0-rc.3','2.0.0','2.1.0-beta.1','1.9.0'].map(v=>release(v));
+  assert.deepEqual(u.selectReleases(releases,'2.0.0-rc.2').map(r=>r.version),['2.1.0-beta.1','2.0.0','2.0.0-rc.3']);
+  assert.deepEqual(u.selectReleases(releases,'2.0.0'),[]);
+  assert.equal(u.versionParts('2.0.0/../../evil'),null);
+});
+test('Unsigned, draft or incomplete releases cannot be selected',()=>{const missing=release('2.0.0-rc.4');missing.assets.pop();assert.deepEqual(u.selectReleases([missing,release('2.0.0-rc.5',true)],'2.0.0-rc.2'),[]);});
+test('Pinned Ed25519 release key verifies exact version and metadata',()=>{const p=payload();const env=u.signEnvelope(p,privateKey);assert.deepEqual(u.verifyEnvelope(env,pem,p.version),p);assert.throws(()=>u.verifyEnvelope(env,pem,'2.0.0-rc.4'));const foreign=generateKeyPairSync('ed25519');assert.throws(()=>u.verifyEnvelope(env,foreign.publicKey.export({type:'spki',format:'pem'}),p.version),/signature/);});
+test('Modified signed metadata and invalid filenames are rejected',()=>{const p=payload(),env=u.signEnvelope(p,privateKey);env.payload=Buffer.from(JSON.stringify({...p,sha256:'0'.repeat(64)})).toString('base64');assert.throws(()=>u.verifyEnvelope(env,pem,p.version),/signature/);assert.throws(()=>u.signEnvelope({...p,filename:'evil.exe'},privateKey));});
+test('Update check retrieves signed metadata only from fixed GitHub repository',async()=>{const p=payload();const calls=[];const result=await u.check('2.0.0-rc.2',pem,undefined,async(url)=>{calls.push(url);return calls.length===1?json([release(p.version)]):json(u.signEnvelope(p,privateKey));});assert.deepEqual(result,p);assert.equal(calls[1],u.assetURL(p.version,u.names(p.version).manifest));});
+test('Check refuses unsigned manifest and external redirects',async()=>{let i=0;await assert.rejects(u.check('2.0.0-rc.2',pem,undefined,async()=>++i===1?json([release(payload().version)]):json(payload())),/signature/);await assert.rejects(u.check('2.0.0-rc.2',pem,undefined,async()=>new Response(null,{status:302,headers:{location:'https://evil.example/data'}})),/Untrusted/);});
+test('Downloaded installer matches signed size/hash; progress uses actual bytes',async()=>withFolder(async folder=>{const p=payload();const progress=[];const file=await u.download(p,folder,(n,total)=>progress.push([n,total]),undefined,async()=>new Response(content));assert.deepEqual(await readFile(file),content);assert.equal(await u.verifyFile(file,p),true);assert.deepEqual(progress.at(-1),[content.length,content.length]);await writeFile(file,'tamper');await assert.rejects(u.verifyFile(file,p),/checksum/);}));
+test('Damaged/truncated/oversized downloads are removed and not executable',async()=>withFolder(async folder=>{const p=payload();for(const bytes of [Buffer.alloc(content.length),content.subarray(0,-1),Buffer.concat([content,Buffer.from('extra')])]){await assert.rejects(u.download(p,folder,()=>{},undefined,async()=>new Response(bytes)),/checksum|size/);assert.deepEqual(await readdir(folder),[]);}}));
+test('Aborted download cleans partial file',async()=>withFolder(async folder=>{const controller=new AbortController();await assert.rejects(u.download(payload(),folder,()=>controller.abort(),controller.signal,async()=>new Response(content)));assert.deepEqual(await readdir(folder),[]);}));
+test('HTTPS and exact known release host required',()=>{assert.ok(u.trustedURL('https://release-assets.githubusercontent.com/object'));for(const url of ['http://github.com/x','https://github.com.evil.example/x','https://user@github.com/x','https://github.com:444/x'])assert.equal(u.trustedURL(url),false);});
+test('Release signing CLI creates one local key, signs build and refuses key loss or mismatch',async()=>withFolder(async folder=>{
+  const {mkdir,copyFile}=await import('node:fs/promises');const {spawnSync}=await import('node:child_process');const {resolve}=await import('node:path');
+  const desktop=join(folder,'desktop'),local=join(folder,'local');await mkdir(desktop);await mkdir(local);await mkdir(join(desktop,'release'));
+  for(const name of ['release-sign.cjs','updates.cjs','package.json'])await copyFile(resolve('desktop',name),join(desktop,name));
+  const run=cmd=>spawnSync(process.execPath,[join(desktop,'release-sign.cjs'),cmd],{env:{...process.env,LOCALAPPDATA:local},encoding:'utf8'});
+  let r=run('init');assert.equal(r.status,0,r.stderr);const trust=JSON.parse(await readFile(join(desktop,'update-trust.json'),'utf8'));const privateFile=join(local,'MathFlowReleaseSigning','ed25519-private.pem');const secret=await readFile(privateFile);
+  assert.equal(run('init').status,0);assert.deepEqual(await readFile(privateFile),secret);assert.equal(run('check').status,0);
+  const {version}=JSON.parse(await readFile(join(desktop,'package.json'),'utf8'));const n=u.names(version);await writeFile(join(desktop,'release',n.installer),content);
+  r=run('sign');assert.equal(r.status,0,r.stderr);const envelope=JSON.parse(await readFile(join(desktop,'release',n.manifest),'utf8'));assert.equal(u.verifyEnvelope(envelope,trust.publicKey,version).sha256,payload().sha256);
+  await rm(privateFile);assert.notEqual(run('init').status,0);await writeFile(privateFile,generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'pem'}));assert.notEqual(run('check').status,0);
+}));

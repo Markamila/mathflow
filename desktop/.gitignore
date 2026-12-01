@@ -2,3 +2,5 @@ node_modules/
 stage/
 release/
 __pycache__/
+
+audit-reports/

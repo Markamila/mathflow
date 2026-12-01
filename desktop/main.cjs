@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const {resources} = require('./resources.cjs');
+const {createUpdater} = require('./update-controller.cjs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const PORT = 37642;
@@ -15,7 +16,7 @@ const models = {
   'PP-FormulaNet_plus-L': 'Точная — Plus-L',
   'UniMERNet': 'Альтернативная — UniMERNet'
 };
-let win, child, quitting = false, ready = false, preparing = false, model, logfile;
+let win, child, updater, quitting = false, ready = false, preparing = false, model, logfile;
 const core = app.isPackaged ? path.join(process.resourcesPath, 'core') : path.resolve(__dirname, '..');
 const python = app.isPackaged ? path.join(process.resourcesPath, 'python', 'python.exe') : path.join(core, '.venv', 'Scripts', 'python.exe');
 const preferences = () => path.join(app.getPath('userData'), 'desktop-settings.json');
@@ -58,7 +59,8 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:'MathFlow',submenu:[{label:'Рабочее пространство',click:()=>win.focus()},{type:'separator'},{label:'Выход',role:'quit'}]},
     {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Ресурсы компьютера',click:()=>resourceDialog()}]},
-    {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]}
+    {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]},
+    {label:'Обновления',submenu:[{label:'Проверить обновления',click:()=>updater?.run(true)},{label:'Проверять при запуске',type:'checkbox',checked:updater?.automatic!==false,click:item=>{try{updater?.setAutomatic(item.checked);}catch(e){showError('Не удалось сохранить настройки обновлений',e.message);menu();}}},{type:'separator'},{label:'Версия '+app.getVersion(),enabled:false}]}
   ]));
 }
 async function launch() {
@@ -96,12 +98,12 @@ async function launch() {
   ready=true;
   // The first launch downloads model weights; later launches use the local cache.
   await prepare();
-  if(!quitting){menu();await openEditor();}
+  if(!quitting){updater=createUpdater({window:()=>win,log,canInstall:()=>!preparing&&!quitting});menu();await openEditor();if(!quitting)void updater.run();}
 }
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
   app.whenReady().then(launch).catch(async e=>{if(!quitting){await showError('Ошибка запуска MathFlow',e.message);app.quit();}});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',e=>{if(quitting)return;quitting=true;if(child&&child.exitCode===null){e.preventDefault();const timer=setTimeout(()=>{if(process.platform==='win32'&&child.pid){const killer=spawn('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});killer.on('error',()=>child.kill());}else child.kill();},4500);const fallback=setTimeout(()=>app.quit(),8000);child.once('exit',()=>{clearTimeout(timer);clearTimeout(fallback);app.quit();});child.stdin.end();}});
+  app.on('before-quit',e=>{if(quitting)return;quitting=true;updater?.stop();if(child&&child.exitCode===null){e.preventDefault();const timer=setTimeout(()=>{if(process.platform==='win32'&&child.pid){const killer=spawn('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});killer.on('error',()=>child.kill());}else child.kill();},4500);const fallback=setTimeout(()=>app.quit(),8000);child.once('exit',()=>{clearTimeout(timer);clearTimeout(fallback);app.quit();});child.stdin.end();}});
 }

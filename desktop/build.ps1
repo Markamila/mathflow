@@ -15,8 +15,10 @@ $config = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'package.json')
 $release = Join-Path $PSScriptRoot 'release'
 $installer = Join-Path $release ("MathFlow-Setup-" + $config.version + '.exe')
 $hashFile = "$installer.sha256"
+$manifest = "$installer.update.json"
+Run-Checked 'node.exe' @((Join-Path $PSScriptRoot 'release-sign.cjs'),'check')
 # Do not report a stale executable as a successful new build.
-foreach ($file in @($installer, $hashFile)) {
+foreach ($file in @($installer, $hashFile, $manifest)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
 }
 Push-Location $root
@@ -41,16 +43,17 @@ try {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing build output: $file" }
         }
         Run-Checked $python @('stage.py','--verify',(Join-Path $packed 'resources'))
-        Write-Host '[5/5] Generating installer SHA-256'
+        Write-Host '[5/5] Generating installer SHA-256 and signed update metadata'
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
         $name = Split-Path -Leaf $installer
         Set-Content -LiteralPath $hashFile -Value "$hash  $name" -Encoding Ascii
-        Get-Item -LiteralPath $installer, $hashFile | Select-Object FullName, Length
+        Run-Checked 'node.exe' @('release-sign.cjs','sign')
+        Get-Item -LiteralPath $installer, $hashFile, $manifest | Select-Object FullName, Length
         Write-Host "SHA256: $hash"
         Write-Host 'Build checks passed. Test the installer on clean Windows before publishing.'
     } catch {
         # A failed packaging check must not leave a release candidate marked valid.
-        foreach ($file in @($installer, $hashFile)) {
+        foreach ($file in @($installer, $hashFile, $manifest)) {
             if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
         }
         throw
