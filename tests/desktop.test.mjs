@@ -4,7 +4,8 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,copyFile,readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -47,29 +48,71 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  const exited=once(child,'exit');child.stdin.end();assert.deepEqual(await exited,[0,null]);
 });
 
-test('Desktop preparation reports real worker progress and closing stops the worker',async(t)=>{
+test('Desktop preparation reports real worker progress and closing stops the worker',{timeout:30000},async(t)=>{
  const {spawnSync}=await import('node:child_process');
- const check=spawnSync('python',['-c','import sys; print(sys.executable)'],{encoding:'utf8',windowsHide:true});
- if(check.status!==0){t.skip('Python unavailable');return;}
- const python=check.stdout.trim();
+ // Prefer the project's Python, even when the terminal has no activated venv.
+ const localPython=join(root,'.venv',...(process.platform==='win32'?['Scripts','python.exe']:['bin','python']));
+ const candidate=existsSync(localPython)?localPython:'python';
+ const env={...process.env};
+ for(const key of Object.keys(env))if(/^(PYTHON|MATHFLOW_|PADDLE_PDX_|MF_TEST_|NODE_OPTIONS$)/i.test(key))delete env[key];
+ const check=spawnSync(candidate,['-c','import json, sys; print(json.dumps(sys.executable))'],{env,encoding:'utf8',windowsHide:true,timeout:10000});
+ if(check.error?.code==='ENOENT'){t.skip('Python unavailable');return;}
+ assert.equal(check.status,0,`Python probe failed: ${check.error||check.stderr||check.stdout}`);
+ const python=JSON.parse(check.stdout.trim());
  const folder=await mkdtemp(join(tmpdir(),'mathflow-progress-'));
- t.after(()=>rm(folder,{recursive:true,force:true}));
- await writeFile(join(folder,'paddleocr.py'),`import os, sys, time\nclass FormulaRecognition:\n    def __init__(self, **kw):\n        with open(os.environ['MF_TEST_PID'],'w') as f: f.write(str(os.getpid()))\n        print('Fetching 6 files:  33%|xx| 2/6', file=sys.stderr, flush=True)\n        time.sleep(1.2)\n        print('Fetching 6 files: 100%|xx| 6/6', file=sys.stderr, flush=True)\n`);
- const port=await freePort(), token=randomBytes(32).toString('hex'), origin=`http://127.0.0.1:${port}`;
- const child=spawn(process.execPath,['server.mjs'],{cwd:root,env:{...process.env,MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,PORT:String(port),MATHFLOW_PYTHON:python,PYTHONPATH:folder,MF_TEST_PID:join(folder,'pid')},stdio:['pipe','pipe','pipe']});
- child.stderr.resume();t.after(()=>{if(child.exitCode===null){child.stdin.end();child.kill();}});
- await new Promise((resolve,reject)=>{child.stdout.on('data',b=>{if(String(b).includes('MathFlow:'))resolve();});child.on('exit',c=>reject(Error('early exit '+c)));});
- const headers={'X-MathFlow-Desktop':token};
- const prep=fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{"action":"prepare-model"}'});
- let observed=false;
- for(let i=0;i<30;i++){
-  const p=await (await fetch(origin+'/api/desktop/progress',{headers})).json();
-  if(p.percent===33&&p.unit==='файлы'){observed=true;break;}
-  await new Promise(r=>setTimeout(r,60));
+ let child,exited,prep;
+ try{
+  // Test the real server and worker in an isolated directory. The mock is
+  // beside the worker, not dependent on PYTHONPATH or installed PaddleOCR.
+  for(const file of ['server.mjs','auth.mjs','recognition.mjs','model-progress.mjs','recognition_worker.py'])await copyFile(join(root,file),join(folder,file));
+  await writeFile(join(folder,'paddleocr.py'),`import os, sys, time
+from pathlib import Path
+class FormulaRecognition:
+    def __init__(self, **kw):
+        folder = Path(__file__).parent
+        (folder / 'pid').write_text(str(os.getpid()), encoding='ascii')
+        print('Fetching 6 files:  33%|xx| 2/6', file=sys.stderr, flush=True)
+        deadline = time.monotonic() + 15
+        while not (folder / 'continue').exists():
+            if time.monotonic() > deadline: raise RuntimeError('Test did not acknowledge progress')
+            time.sleep(0.05)
+        print('Fetching 6 files: 100%|xx| 6/6', file=sys.stderr, flush=True)
+`);
+  const port=await freePort(), token=randomBytes(32).toString('hex'), origin=`http://127.0.0.1:${port}`;
+  child=spawn(process.execPath,['server.mjs'],{cwd:folder,env:{...env,MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,PORT:String(port),MATHFLOW_PYTHON:python,MATHFLOW_CPU_THREADS:'1',PYTHONUTF8:'1',PYTHONNOUSERSITE:'1'},stdio:['pipe','pipe','pipe'],windowsHide:true});
+  exited=once(child,'exit');exited.catch(()=>{});
+  let log='';child.stderr.on('data',b=>{log=(log+String(b)).slice(-12000);});
+  await new Promise((resolve,reject)=>{let output='';child.stdout.on('data',b=>{output+=String(b);if(output.includes('MathFlow:'))resolve();});child.once('error',reject);child.once('exit',c=>reject(Error('early exit '+c+'\n'+log)));});
+  const headers={'X-MathFlow-Desktop':token};
+  let settled=false;
+  prep=fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{"action":"prepare-model"}',signal:AbortSignal.timeout(20000)}).then(async r=>({status:r.status,body:await r.text()})).finally(()=>{settled=true;});
+  prep.catch(()=>{});
+  let observed=false;
+  const deadline=Date.now()+10000;
+  while(Date.now()<deadline&&!settled){
+   const r=await fetch(origin+'/api/desktop/progress',{headers,signal:AbortSignal.timeout(2000)});
+   assert.equal(r.status,200);
+   const p=await r.json();
+   if(p.percent===33&&p.unit==='файлы'){observed=true;break;}
+   await new Promise(r=>setTimeout(r,60));
+  }
+  await writeFile(join(folder,'continue'),'');
+  const response=await prep;
+  assert.equal(response.status,200,`Preparation response: ${response.body}\nWorker log: ${log}`);
+  assert.equal(observed,true,`33% progress was not observed.\nWorker log: ${log}`);
+  assert.deepEqual(JSON.parse(response.body),{ready:true});
+  assert.equal((await (await fetch(origin+'/api/desktop/progress',{headers})).json()).phase,'ready');
+  const pid=Number(await readFile(join(folder,'pid'),'utf8'));
+  assert.ok(Number.isInteger(pid)&&pid>0);
+  assert.doesNotThrow(()=>process.kill(pid,0));
+  child.stdin.end();assert.deepEqual(await exited,[0,null]);
+  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+ }finally{
+  if(child&&child.exitCode===null&&child.signalCode===null){
+   child.stdin.end();
+   const timer=setTimeout(()=>child.kill(),3000);
+   try{await exited;}catch{}finally{clearTimeout(timer);}
+  }
+  await rm(folder,{recursive:true,force:true,maxRetries:5,retryDelay:100});
  }
- const response=await prep;assert.equal(response.status,200);assert.equal(observed,true);
- assert.equal((await (await fetch(origin+'/api/desktop/progress',{headers})).json()).phase,'ready');
- const {readFile}=await import('node:fs/promises');const pid=Number(await readFile(join(folder,'pid'),'utf8'));
- assert.doesNotThrow(()=>process.kill(pid,0));const exited=once(child,'exit');child.stdin.end();assert.deepEqual(await exited,[0,null]);
- assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 });
