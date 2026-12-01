@@ -21,7 +21,21 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  assert.equal((await fetch(origin+'/health')).status,403);
  assert.equal((await fetch(origin+'/health',{headers:{'X-MathFlow-Desktop':'incorrect'}})).status,403);
  assert.deepEqual(await (await fetch(origin+'/health',{headers})).json(),{ok:true,desktopToken:token});
- const page=await fetch(origin+'/ink',{headers,redirect:'manual'});assert.equal(page.status,200);assert.match(await page.text(),/MathFlow/);
+ const page=await fetch(origin+'/ink',{headers,redirect:'manual'});assert.equal(page.status,200);const html=await page.text();assert.match(html,/MathFlow/);
+ // Test the actual HTTP module graph, not a bundled or injected substitute.
+ const seen=new Set();
+ async function checkAsset(url,kind){
+  if(seen.has(url))return;seen.add(url);
+  const r=await fetch(url,{headers,redirect:'manual'});
+  assert.equal(r.status,200,`Missing static resource: ${url}`);
+  assert.match(r.headers.get('content-type')||'',kind==='js'?/^(text|application)\/javascript\b/:/^text\/css\b/,url);
+  const source=await r.text();assert.ok(source.length,url);
+  if(kind==='js')for(const m of source.matchAll(/\b(?:import|export)\s+(?:[^;\n]*?\s+from\s*)?['"](\.[^'"]+)['"]/g))await checkAsset(new URL(m[1],url).href,'js');
+ }
+ for(const m of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g))await checkAsset(new URL(m[1],origin).href,'js');
+ for(const m of html.matchAll(/<link\b[^>]*\bhref="([^"]+)"[^>]*>/g))await checkAsset(new URL(m[1],origin).href,'css');
+ assert.ok(seen.has(origin+'/dist/tour.js'),'Tutorial module must be in the HTTP graph');
+
  for(const [path,target] of [['/','/ink'],['/page','/ink#photo']]){const r=await fetch(origin+path,{headers,redirect:'manual'});assert.equal(r.status,302);assert.equal(r.headers.get('location'),target);}
  assert.equal((await fetch(origin+'/api/ink/word-document',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,404);
  const prepare=body=>fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
