@@ -47,4 +47,15 @@ export function addToQueue(state, latex) {
         throw Error('В списке уже 50 формул.');
     return { ...state, queue: [...state.queue, latex.trim()] };
 }
+// Reuse existing entries, including the old saved/history records.
+export function matchingEntry(state, latex, selected) {
+    const matches = state.entries.filter(e => e.latex === latex.trim());
+    return matches.find(e => e.id === selected) ?? matches.find(e => e.favorite) ?? matches.find(e => e.saved) ?? matches[0];
+}
+export function toggleFormulaFavorite(state, latex, id, now, selected) {
+    if (!validLatex(latex))
+        throw Error('Нет формулы для сохранения или она слишком длинная.');
+    const existing = matchingEntry(state, latex, selected);
+    return putEntry(state, existing ? { ...existing, favorite: !existing.favorite } : { id, latex: latex.trim(), title: '', folder: '', favorite: true, saved: false, createdAt: now, updatedAt: now });
+}
 //# sourceMappingURL=library.js.map

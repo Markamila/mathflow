@@ -1,3 +1,4 @@
+import { initTour } from './tour.js';
 import { accountKey } from './account-storage.js';
 import { safeMathML } from './mathml.js';
 import { stabilizeStroke } from './stabilize.js';
@@ -103,6 +104,7 @@ function update() {
     word.disabled = busy || !configured || !latex.value.trim();
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
     get('save-formula').disabled = busy || !latex.value.trim();
+    refreshFavorite();
 }
 function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#f4f4f6' : '#1d1d1f'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
     ctx.lineWidth = s.width ?? 4;
@@ -321,7 +323,7 @@ else
 renderCollection();
 const library = new FormulaLibrary({ current: () => latex.value, busy: () => busy || pointer !== null || photo.selecting, load: (value) => { if (busy || pointer !== null || photo.selecting)
         return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; update(); const dialog = get('library-options'); if (dialog.open)
-        dialog.close(); void request('preview'); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
+        dialog.close(); void request('preview'); return true; }, changed: () => refreshFavorite(), queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
 collection = library.state.queue;
 renderCollection();
 document.addEventListener('mathflow-display-change', redraw);
@@ -346,7 +348,7 @@ function openLibrary(category = 'all', focusTitle = false) {
     const filter = get('lib-mode');
     filter.value = category;
     filter.dispatchEvent(new Event('change'));
-    get('library-dialog-title').textContent = category === 'history' ? 'История распознавания' : 'Библиотека формул';
+    get('library-dialog-title').textContent = 'Мои формулы';
     settingsPanel.open = false;
     if (!libraryDialog.open)
         libraryDialog.showModal();
@@ -356,9 +358,16 @@ function openLibrary(category = 'all', focusTitle = false) {
 get('library-close').onclick = () => libraryDialog.close();
 get('nav-library').onclick = () => openLibrary('all');
 get('recent-all').onclick = () => openLibrary('all');
-get('nav-history').onclick = () => openLibrary('history');
+function refreshFavorite() { const button = get('save-formula'); const favorite = library.isFavorite(latex.value); button.setAttribute('aria-pressed', String(favorite)); button.textContent = favorite ? '★ В избранном' : '☆ В избранное'; }
 get('save-formula').onclick = () => { if (busy || !latex.value.trim())
-    return; openLibrary('all', true); };
+    return; try {
+    library.toggleCurrentFavorite();
+    refreshFavorite();
+    status.textContent = library.isFavorite(latex.value) ? 'Формула отмечена как избранная.' : 'Формула удалена из избранного, но осталась в списке.';
+}
+catch (e) {
+    status.textContent = e instanceof Error ? e.message : String(e);
+} };
 document.addEventListener('pointerdown', event => { if (settingsPanel.open && event.target instanceof Node && !settingsPanel.contains(event.target))
     settingsPanel.open = false; });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && settingsPanel.open) {
@@ -369,4 +378,6 @@ if (location.hash === '#photo' || location.hash === '#scan-tools')
     setMode('photo');
 if (location.hash === '#library' || location.hash === '#library-options')
     openLibrary('all');
+initTour(() => { settingsPanel.open = false; if (libraryDialog.open)
+    libraryDialog.close(); });
 //# sourceMappingURL=ink.js.map

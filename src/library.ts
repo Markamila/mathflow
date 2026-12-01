@@ -37,3 +37,14 @@ export function addToQueue(state:LibraryState,latex:string):LibraryState {
  if(state.queue.length>=MAX_QUEUE)throw Error('В списке уже 50 формул.');
  return {...state,queue:[...state.queue,latex.trim()]};
 }
+
+// Reuse existing entries, including the old saved/history records.
+export function matchingEntry(state:LibraryState,latex:string,selected?:string|null):Entry|undefined {
+ const matches=state.entries.filter(e=>e.latex===latex.trim());
+ return matches.find(e=>e.id===selected)??matches.find(e=>e.favorite)??matches.find(e=>e.saved)??matches[0];
+}
+export function toggleFormulaFavorite(state:LibraryState,latex:string,id:string,now:number,selected?:string|null):LibraryState {
+ if(!validLatex(latex))throw Error('Нет формулы для сохранения или она слишком длинная.');
+ const existing=matchingEntry(state,latex,selected);
+ return putEntry(state,existing?{...existing,favorite:!existing.favorite}:{id,latex:latex.trim(),title:'',folder:'',favorite:true,saved:false,createdAt:now,updatedAt:now});
+}

@@ -109,3 +109,18 @@ body.ink-screen.single-workspace>main {scrollbar-gutter:stable}
   body.ink-screen.single-workspace:has(>.mf-account) {grid-template-rows:auto auto auto minmax(0,1fr)}
   body.ink-screen.single-workspace:has(>.mf-account)>main {grid-row:4}
 }
+
+/* Beta 4: single formula list and optional first-run guide. */
+.single-workspace #lib-mode[hidden] {display:none!important}
+.single-workspace .formula-filters {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.single-workspace .formula-filters button {min-height:44px;flex:1 1 auto}
+.single-workspace #lib-edit {margin:10px 0}
+.single-workspace .library-dialog.tour-dialog {width:min(560px,calc(100vw - 28px));max-height:calc(100dvh - 28px)}
+.tour-content {padding:clamp(16px,3vw,24px);line-height:1.55;overflow-wrap:anywhere}
+.tour-content h2 {font-size:1.3rem;margin:14px 0 8px}
+.tour-content p {margin:8px 0}
+.tour-example {padding:16px 8px;border:1px solid var(--workspace-line);background:var(--mf-raised);font-size:1.4rem;text-align:center;line-height:1.5}
+.tour-tip {padding:10px 12px;border-left:3px solid var(--workspace-line);background:var(--mf-raised);font-size:.93rem}
+.tour-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.tour-actions button {min-height:44px;flex:1 1 auto}
+:root[data-contrast=high] :is(.tour-example,.tour-tip,.library-dialog.tour-dialog) {background:var(--bg);color:var(--fg);border-color:var(--line)}
