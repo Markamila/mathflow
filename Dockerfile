@@ -13,7 +13,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir setuptools wheel && python -m pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home --uid 10001 mathflow
-COPY --chown=mathflow:mathflow server.mjs auth.mjs recognition.mjs recognition_worker.py word_export.py ./
+COPY --chown=mathflow:mathflow server.mjs auth.mjs recognition.mjs model-progress.mjs recognition_worker.py word_export.py ./
 COPY --chown=mathflow:mathflow public ./public
 COPY --from=web-build --chown=mathflow:mathflow /app/public/dist ./public/dist
 ENV HOST=0.0.0.0 PORT=10000 MATHFLOW_PYTHON=/usr/local/bin/python MATHFLOW_CPU_THREADS=2 PYTHONUNBUFFERED=1 HOME=/home/mathflow

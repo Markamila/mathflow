@@ -42,7 +42,7 @@ def main():
                 raise SystemExit(f'Non-portable path in {pth.name}: {line}')
             if '__editable__' in line:
                 raise SystemExit(f'Editable package in {pth.name}; use a normal package install.')
-    for name in ('server.mjs', 'auth.mjs', 'recognition.mjs', 'recognition_worker.py', 'word_export.py'):
+    for name in ('server.mjs', 'auth.mjs', 'recognition.mjs', 'model-progress.mjs', 'recognition_worker.py', 'word_export.py'):
         shutil.copy2(ROOT / name, core / name)
     shutil.copytree(ROOT / 'public', core / 'public')
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('PYTHON')}

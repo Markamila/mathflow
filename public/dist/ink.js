@@ -18,6 +18,7 @@ let selection = null, anchor = null;
 let collection = [];
 const activeStrokes = () => selection ? selectStrokes(strokes, selection) : strokes;
 let strokes = [], history = [], current = null, pointer = null, tool = 'pen', busy = false, configured = false;
+let desktopMode = false;
 let version = 0, autoRunning = false, timer = null;
 let mode = 'ink';
 const modeInk = get('nav-ink'), modePhoto = get('nav-photo'), photoFile = get('photo-file'), photoRecognize = get('photo-recognize'), photoReset = get('photo-reset'), photoRemove = get('photo-remove'), photoPad = get('photo-pad');
@@ -210,8 +211,23 @@ async function request(action, automatic = false, variant = 'original') {
     const requestedVersion = version;
     busy = true;
     autoRunning = automatic;
-    status.textContent = action !== 'preview' ? 'Локальное распознавание… При первом запуске модель загружается.' : 'Обновляем предпросмотр…';
+    status.textContent = action !== 'preview' ? 'Распознаём формулу…' : 'Обновляем предпросмотр…';
     update();
+    let polling = false, finished = false;
+    const progressTimer = desktopMode && action !== 'preview' ? setInterval(async () => { if (polling || finished)
+        return; polling = true; try {
+        const r = await fetch('/api/desktop/progress', { signal: AbortSignal.timeout(2000) });
+        if (!r.ok)
+            return;
+        const p = await r.json();
+        if (!finished && requestedVersion === version && ['loading', 'download', 'recognizing'].includes(p.phase) && typeof p.message === 'string') {
+            status.textContent = p.message + (Number.isFinite(p.percent) ? ` ${p.percent}% (${p.unit})` : '');
+        }
+    }
+    catch { }
+    finally {
+        polling = false;
+    } }, 350) : null;
     try {
         const body = action === 'recognize' ? { width: pad.width, height: pad.height, strokes: activeStrokes(), variant } : action === 'recognize-photo' ? photo.payload() : { latex: latex.value };
         const res = await fetch('/api/ink/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -248,9 +264,12 @@ async function request(action, automatic = false, variant = 'original') {
     }
     catch (e) {
         if (requestedVersion === version)
-            status.textContent = e instanceof Error ? e.message : 'Ошибка распознавания.';
+            status.textContent = e instanceof Error && /[А-Яа-яЁё]/.test(e.message) ? e.message : 'Не удалось связаться с распознаванием. Повторите попытку.';
     }
     finally {
+        finished = true;
+        if (progressTimer !== null)
+            clearInterval(progressTimer);
         busy = false;
         autoRunning = false;
         update();
@@ -282,7 +301,13 @@ async function exportWord(all = false) { if (busy || !configured || (all ? !coll
     return; cancelAuto(); busy = true; update(); status.textContent = 'Подготавливаем файл Word…'; collectionStatus.textContent = all ? 'Создаём документ…' : ''; try {
     const res = await fetch(all ? '/api/ink/word-all' : '/api/ink/word', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(all ? { formulas: collection } : { latex: latex.value }) });
     if (!res.ok) {
-        const error = await res.json();
+        let error;
+        try {
+            error = await res.json();
+        }
+        catch {
+            throw Error('Не удалось получить файл Word. Повторите попытку.');
+        }
         throw Error(error.error || 'Ошибка экспорта.');
     }
     const blob = await res.blob();
@@ -299,7 +324,7 @@ async function exportWord(all = false) { if (busy || !configured || (all ? !coll
         collectionStatus.textContent = status.textContent;
 }
 catch (e) {
-    status.textContent = e instanceof Error ? e.message : 'Ошибка экспорта.';
+    status.textContent = e instanceof Error && /[А-Яа-яЁё]/.test(e.message) ? e.message : 'Не удалось сохранить файл Word. Повторите попытку.';
     if (all)
         collectionStatus.textContent = status.textContent;
 }
@@ -343,7 +368,7 @@ if (savedWidth >= 2 && savedWidth <= 12)
 get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
 update();
-fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
+fetch('/api/ink/status').then(r => r.json()).then(r => { desktopMode = r.desktop === true; configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
 const libraryDialog = get('library-options');
 const settingsPanel = get('settings-panel');
 function openLibrary(category = 'all', focusTitle = false) {

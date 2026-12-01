@@ -91,12 +91,17 @@ def prepare_photo(request):
         return ImageOps.expand(gray, border=24, fill=255).convert('RGB')
 
 
+def phase(name):
+    print("MATHFLOW_PHASE:" + name, file=sys.stderr, flush=True)
+
+
 def prepare_model():
     global model, text_model, text_lang
     if os.environ.get('MATHFLOW_DESKTOP') == '1' and text_model is not None:
         text_model = None
         text_lang = None
     if model is None:
+        phase("loading")
         from paddleocr import FormulaRecognition
         model = FormulaRecognition(
             model_name=os.environ.get('MATHFLOW_MODEL', 'PP-FormulaNet-S'),
@@ -104,6 +109,7 @@ def prepare_model():
             cpu_threads=max(1, min(4, int(os.environ.get('MATHFLOW_CPU_THREADS', '4'))))
         )
 
+    phase('ready')
     return {'ready': True}
 
 
@@ -118,6 +124,7 @@ def recognize(request):
 
     prepare_model()
 
+    phase("recognizing")
     start = perf_counter()
     with tempfile.TemporaryDirectory(prefix='mathflow-') as folder:
         path = Path(folder)/'formula.png'
