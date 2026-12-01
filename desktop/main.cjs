@@ -16,6 +16,8 @@ const models = {
   'PP-FormulaNet_plus-L': 'Точная — Plus-L',
   'UniMERNet': 'Альтернативная — UniMERNet'
 };
+const resourceModes={performance:'Производительный — постоянно в памяти',balanced:'Сбалансированный — выгрузка через 10 мин',economy:'Экономичный — по запросу, выгрузка через 2 мин'};
+let resourceMode='balanced';
 let win, child, updater, quitting = false, ready = false, preparing = false, model, logfile;
 const launchStarted=performance.now();
 function metric(name,ms){log('MATHFLOW_METRIC '+JSON.stringify({name,ms:Math.round(ms),model,version:app.getVersion()})+'\n');}
@@ -25,10 +27,12 @@ const preferences = () => path.join(app.getPath('userData'), 'desktop-settings.j
 const themeFile=()=>path.join(app.getPath('userData'),'startup-theme.json');
 function startupTheme(){try{const t=JSON.parse(fs.readFileSync(themeFile(),'utf8')).theme;if(t==='dark'||t==='light')return t;}catch{}return nativeTheme.shouldUseDarkColors?'dark':'light';}
 async function about(){const result=await dialog.showMessageBox(win,{type:'info',title:'О MathFlow',message:`MathFlow ${app.getVersion()}`,detail:'Разработчик: MathFlow (Markamila)\nЛокальное распознавание и редактирование математических формул.\nОфициальный сайт и исходный код доступны по ссылкам ниже.',buttons:['Закрыть','Сайт','GitHub'],defaultId:0,cancelId:0});if(result.response===1)await shell.openExternal('https://markamila.github.io/mathflow/');if(result.response===2)await shell.openExternal('https://github.com/Markamila/mathflow');}
+function readPreferences(){try{const data=JSON.parse(fs.readFileSync(preferences(),'utf8'));return data&&typeof data==='object'&&!Array.isArray(data)?data:{};}catch{return {};}}
+function savePreferences(patch){fs.writeFileSync(preferences(),JSON.stringify({...readPreferences(),...patch},null,2));}
 function readModel() {
-  try { const name = JSON.parse(fs.readFileSync(preferences(), 'utf8')).model; if (Object.hasOwn(models, name)) return name; } catch {}
+  try { const name = readPreferences().model; if (Object.hasOwn(models, name)) return name; } catch {}
   const name=resources(os.totalmem(),os.freemem()).recommended;
-  try{fs.writeFileSync(preferences(),JSON.stringify({model:name},null,2));}catch{}
+  try{savePreferences({model:name});}catch{}
   return name;
 }
 function log(s) { try { fs.appendFileSync(logfile, s); } catch {} }
@@ -52,6 +56,19 @@ async function prepare(action = 'prepare-model', lang) {
   } catch (e) { if (!quitting) {log('Model preparation: '+String(e)+'\n');metric('modelPreparationFailed',performance.now()-started);} }
   finally { preparing = false; }
 }
+async function unload(){
+ if(!ready||quitting)return;
+ if(preparing){await dialog.showMessageBox(win,{message:'Дождитесь окончания подготовки модели.'});return;}
+ try{const r=await fetch(ORIGIN+'/api/desktop/unload',{method:'POST',headers:{'X-MathFlow-Desktop':token},signal:AbortSignal.timeout(15000)});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось выгрузить модель.');}
+ catch(e){if(!quitting)await showError('Не удалось освободить память',e.message);}
+}
+async function changeResourceMode(key){
+ if(key===resourceMode)return;
+ if(preparing){await dialog.showMessageBox(win,{message:'Дождитесь окончания подготовки модели.'});menu();return;}
+ const result=await dialog.showMessageBox(win,{type:'question',message:'Изменить режим ресурсов и перезапустить MathFlow?',detail:'Сохраните текущую работу перед перезапуском. Сохранённые формулы останутся.',buttons:['Отмена','Перезапустить'],defaultId:0,cancelId:0});
+ if(result.response!==1){menu();return;}
+ try{savePreferences({resourceMode:key});app.relaunch();app.quit();}catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
+}
 function menu() {
   const recommended=systemResources().recommended;
   const items = Object.entries(models).map(([key,label]) => ({label:label+(key===recommended?' · рекомендуется':''),type:'radio',checked:key===model,click:async()=>{
@@ -59,17 +76,17 @@ function menu() {
     if (preparing) { await dialog.showMessageBox(win,{message:'Дождитесь окончания подготовки модели.'}); menu(); return; }
     const result = await dialog.showMessageBox(win,{type:'question',message:'Сменить модель и перезапустить MathFlow?',detail:'Сохранённые формулы останутся на компьютере. Завершите текущую работу перед перезапуском.',buttons:['Отмена','Перезапустить'],defaultId:0,cancelId:0});
     if (result.response!==1) {menu();return;}
-    try {fs.writeFileSync(preferences(),JSON.stringify({model:key},null,2)); app.relaunch(); app.quit();} catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
+    try {savePreferences({model:key}); app.relaunch(); app.quit();} catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
   }}));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:'MathFlow',submenu:[{label:'Рабочее пространство',click:()=>win.focus()},{label:'О программе',click:()=>void about().catch(e=>log(String(e)+'\n'))},{type:'separator'},{label:'Выход',role:'quit'}]},
-    {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Ресурсы компьютера',click:()=>resourceDialog()}]},
+    {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Ресурсы компьютера',click:()=>resourceDialog()},{type:'separator'},{label:'Режим ресурсов',submenu:Object.entries(resourceModes).map(([key,label])=>({label,type:'radio',checked:resourceMode===key,click:()=>void changeResourceMode(key)}))},{label:'Освободить память сейчас',click:()=>void unload()}]},
     {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]},
     {label:'Обновления',submenu:[{label:'Проверить обновления',click:()=>updater?.run(true)},{label:'Проверять при запуске',type:'checkbox',checked:updater?.automatic!==false,click:item=>{try{updater?.setAutomatic(item.checked);}catch(e){showError('Не удалось сохранить настройки обновлений',e.message);menu();}}},{type:'separator'},{label:'Версия '+app.getVersion(),enabled:false}]}
   ]));
 }
 async function launch() {
-  model=readModel(); logfile=path.join(app.getPath('userData'),'desktop.log');
+  model=readModel(); const savedMode=readPreferences().resourceMode;if(Object.hasOwn(resourceModes,savedMode))resourceMode=savedMode; logfile=path.join(app.getPath('userData'),'desktop.log');
   try { if(fs.statSync(logfile).size>5_000_000) fs.renameSync(logfile,logfile+'.old'); } catch {}
   const ses = session.fromPartition('persist:mathflow-desktop');
   ses.setPermissionRequestHandler((wc,permission,callback)=>callback(permission==='clipboard-sanitized-write' && localURL(wc?.getURL())));
@@ -96,7 +113,7 @@ async function launch() {
   // No inherited cloud credentials, external binding, or Python import overrides.
   const env={...process.env};
   for(const key of Object.keys(env)) if(/^(GOOGLE_CLIENT_|MATHFLOW_|PYTHON|PADDLE_PDX_|RENDER_EXTERNAL_URL$|NODE_OPTIONS$)/i.test(key)) delete env[key];
-  Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,MATHFLOW_PYTHON:python,MATHFLOW_MODEL:model,MATHFLOW_CPU_THREADS:'4',HOST:'127.0.0.1',PORT:String(PORT),PYTHONNOUSERSITE:'1',PYTHONUTF8:'1',PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK:'True'});
+  Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,MATHFLOW_PYTHON:python,MATHFLOW_MODEL:model,MATHFLOW_RESOURCE_MODE:resourceMode,MATHFLOW_CPU_THREADS:'4',HOST:'127.0.0.1',PORT:String(PORT),PYTHONNOUSERSITE:'1',PYTHONUTF8:'1',PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK:'True'});
   if(app.isPackaged) env.PYTHONHOME=path.dirname(python);
   child=spawn(process.execPath,[path.join(core,'server.mjs')],{cwd:core,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
   child.stdout.on('data',b=>log(b)); child.stderr.on('data',b=>log(b));
@@ -117,7 +134,8 @@ async function launch() {
   await openEditor();
   if(quitting)return;
   metric('workspaceLoaded',performance.now()-launchStarted);
-  void prepare().then(()=>{if(!quitting)void updater.run();});
+  if(resourceMode==='economy'){if(!quitting)void updater.run();}
+  else void prepare().then(()=>{if(!quitting)void updater.run();});
 }
 if(!app.requestSingleInstanceLock()) app.quit();
 else {

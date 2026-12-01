@@ -1,6 +1,8 @@
 # Build an offline-capable Windows x64 installer on the developer's PC.
+param([switch]$FullPython, [string]$ModelSmokeImage = '', [string]$SmokeModel = 'PP-FormulaNet_plus-M')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($ModelSmokeImage) { $ModelSmokeImage = (Resolve-Path -LiteralPath $ModelSmokeImage).Path }
 function Run-Checked {
     param([string]$Exe, [string[]]$Arguments)
     & $Exe @Arguments
@@ -16,9 +18,10 @@ $release = Join-Path $PSScriptRoot 'release'
 $installer = Join-Path $release ("MathFlow-Setup-" + $config.version + '.exe')
 $hashFile = "$installer.sha256"
 $manifest = "$installer.update.json"
+$sizeReport = Join-Path $release ('python-size-report-' + $config.version + '.json')
 Run-Checked 'node.exe' @((Join-Path $PSScriptRoot 'release-sign.cjs'),'check')
 # Do not report a stale executable as a successful new build.
-foreach ($file in @($installer, $hashFile, $manifest)) {
+foreach ($file in @($installer, $hashFile, $manifest, $sizeReport)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
 }
 Push-Location $root
@@ -29,7 +32,9 @@ try {
     Run-Checked 'npm.cmd' @('test')
     Run-Checked $python @('-m','unittest','discover','-s','tests','-p','test_*.py')
     Write-Host '[2/5] Preparing and testing standalone Python'
-    Run-Checked $python @('desktop/stage.py')
+    $stageArgs = @('desktop/stage.py')
+    if ($FullPython) { $stageArgs += '--full' }
+    Run-Checked $python $stageArgs
     Push-Location $PSScriptRoot
     try {
         Write-Host '[3/5] Building Windows installer'
@@ -43,6 +48,10 @@ try {
             if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing build output: $file" }
         }
         Run-Checked $python @('stage.py','--verify',(Join-Path $packed 'resources'))
+        if ($ModelSmokeImage) {
+            Run-Checked $python @('stage.py','--verify-model',(Join-Path $packed 'resources'),$SmokeModel,$ModelSmokeImage)
+        } else { Write-Warning 'Real model inference smoke not requested. Test recognition before release.' }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'stage\python-size-report.json') -Destination $sizeReport -Force
         Write-Host '[5/5] Generating installer SHA-256 and signed update metadata'
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
         $name = Split-Path -Leaf $installer
@@ -53,7 +62,7 @@ try {
         Write-Host 'Build checks passed. Test the installer on clean Windows before publishing.'
     } catch {
         # A failed packaging check must not leave a release candidate marked valid.
-        foreach ($file in @($installer, $hashFile, $manifest)) {
+        foreach ($file in @($installer, $hashFile, $manifest, $sizeReport)) {
             if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
         }
         throw

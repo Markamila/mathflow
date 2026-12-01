@@ -8,7 +8,7 @@ const require=createRequire(import.meta.url);
 const {selectReleases,names}=require('../desktop/updates.cjs');
 const version=require('../desktop/package.json').version;
 test('Stable release is a valid upgrade from RC3 and ignores future prereleases',()=>{
- const stable='2.0.0';assert.equal(version,'2.1.0-alpha.1');
+ const stable='2.0.0';assert.equal(version,'2.1.0-alpha.3');
  const release=(v,prerelease)=>({tag_name:'v'+v,draft:false,prerelease,assets:Object.values(names(v)).map(name=>({name,state:'uploaded'}))});
  assert.equal(selectReleases([release(stable,false)],'2.0.0-rc.3')[0].version,stable);
  assert.deepEqual(selectReleases([release(version,true)],stable),[]);

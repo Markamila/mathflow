@@ -18,7 +18,7 @@ let selection:Rect|null=null, anchor:Point|null=null;
 let collection:string[]=[];
 const activeStrokes=()=>selection?selectStrokes(strokes,selection):strokes;
 let strokes:Stroke[]=[], history:Stroke[][]=[], current:Stroke|null=null, pointer:number|null=null, tool:'pen'|'eraser'|'select'='pen', busy=false, configured=false;
-let desktopMode=false;
+let desktopMode=false,modelSleeping=false;
 let version=0, autoRunning=false, timer:ReturnType<typeof setTimeout>|null=null;
 let mode:'ink'|'photo'='ink';
 const modeInk=get<HTMLButtonElement>('nav-ink'), modePhoto=get<HTMLButtonElement>('nav-photo'), photoFile=get<HTMLInputElement>('photo-file'), photoRecognize=get<HTMLButtonElement>('photo-recognize'), photoReset=get<HTMLButtonElement>('photo-reset'), photoRemove=get<HTMLButtonElement>('photo-remove'), photoPad=get<HTMLCanvasElement>('photo-pad');
@@ -32,7 +32,7 @@ const auto=get<HTMLInputElement>('auto'), thickness=get<HTMLInputElement>('thick
 const autoDelay=get<HTMLSelectElement>('auto-delay');
 const locked=()=>busy&&!autoRunning;
 function cancelAuto(){if(timer!==null){clearTimeout(timer);timer=null;}}
-function scheduleAuto(){cancelAuto();if(mode!=='ink'||!auto.checked||!configured||pointer!==null||!activeStrokes().length||busy)return;timer=setTimeout(()=>{timer=null;void request('recognize',true);},Number(autoDelay.value));}
+function scheduleAuto(){cancelAuto();if(mode!=='ink'||!auto.checked||!configured||modelSleeping||pointer!==null||!activeStrokes().length||busy)return;timer=setTimeout(()=>{timer=null;void request('recognize',true);},Number(autoDelay.value));}
 function pref(key:string,value?:string){try{if(value!==undefined)localStorage.setItem(accountKey('mathflow-ink-'+key),value);return localStorage.getItem(accountKey('mathflow-ink-'+key));}catch{return null;}}
 expand.onclick=()=>{const wide=document.body.classList.toggle('wide');expand.setAttribute('aria-pressed',String(wide));expand.textContent=wide?'Свернуть холст':'⛶ Расширить холст';};
 thickness.oninput=()=>{get('thickness-value').textContent=thickness.value;pref('thickness',thickness.value);};
@@ -81,10 +81,10 @@ const savedWidth=Number(pref('thickness'));if(savedWidth>=2&&savedWidth<=12)thic
 const modelPanel=get('model-preparation'),modelProgress=get<HTMLProgressElement>('model-progress'),modelHelp=get('model-help'),modelRetry=get<HTMLButtonElement>('model-retry');
 function connectionText(value:string){const el=get('connection');if(el.textContent!==value)el.textContent=value;}
 function showModel(state:string,message:string,percent:unknown,unit:unknown){
- modelPanel.hidden=state==='ready';modelProgress.hidden=state==='error';modelRetry.hidden=state!=='error';
+ modelPanel.hidden=state==='ready';modelProgress.hidden=state==='error'||state==='sleeping';modelRetry.hidden=!['error','sleeping'].includes(state);modelRetry.textContent=state==='sleeping'?'Подготовить нейросеть':'Повторить подготовку';
  if(typeof percent==='number'&&Number.isFinite(percent)&&percent>=0&&percent<=100)modelProgress.value=percent;else modelProgress.removeAttribute('value');
  connectionText(message+(typeof percent==='number'&&Number.isFinite(percent)?` ${percent}%${typeof unit==='string'?` (${unit})`:''}`:''));
- modelHelp.textContent=state==='error'?'Можно продолжать рисовать и пользоваться библиотекой. Повторите подготовку.':'Можно рисовать и открывать библиотеку. Распознавание и экспорт станут доступны после подготовки.';
+ modelHelp.textContent=state==='sleeping'?'Распознавание загрузит модель автоматически. Экспорт Word доступен без модели. Автораспознавание приостановлено.':state==='releasing'?'Освобождаем память. Можно продолжать рисовать.':state==='error'?'Можно продолжать рисовать и пользоваться библиотекой. Повторите подготовку.':'Можно рисовать и открывать библиотеку. Распознавание и экспорт станут доступны после подготовки.';
 }
 let statusPolling=false;
 async function pollConnection(){
@@ -92,11 +92,11 @@ async function pollConnection(){
  const wasReady=configured;
  try{
   const response=await fetch('/api/ink/status',{signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error('status');const r=await response.json();
-  desktopMode=r.desktop===true;configured=r.configured===true&&(!desktopMode||r.model?.state==='ready');
+  desktopMode=r.desktop===true;modelSleeping=desktopMode&&r.model?.state==='sleeping';configured=r.configured===true&&(!desktopMode||r.model?.state==='ready'||modelSleeping);
   if(desktopMode){const m=r.model;showModel(r.configured!==true?'error':m?.state||'waiting',r.configured!==true?'Python недоступен':m?.message||'Подготавливаем нейросеть…',m?.percent,m?.unit);}
   else connectionText(configured?'Распознавание доступно':'Распознавание недоступно');
  }catch{configured=false;connectionText('Сервер недоступен');if(desktopMode)showModel('error','Локальный сервер недоступен',null,null);}
- finally{statusPolling=false;if(!configured)cancelAuto();if(wasReady!==configured)update();if(!wasReady&&configured&& !latex.value.trim())scheduleAuto();if(desktopMode||!configured)setTimeout(()=>void pollConnection(),configured?2000:500);}
+ finally{statusPolling=false;if(!configured||modelSleeping)cancelAuto();if(wasReady!==configured)update();if(!wasReady&&configured&& !latex.value.trim())scheduleAuto();if(desktopMode||!configured)setTimeout(()=>void pollConnection(),configured?2000:500);}
 }
 void pollConnection();
 

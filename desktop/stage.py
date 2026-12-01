@@ -12,6 +12,11 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+try:
+    from .runtime_cleanup import cleanup, write_report
+except ImportError:  # direct script execution
+    from runtime_cleanup import cleanup, write_report
+
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / 'desktop' / 'stage'
 CORE_FILES = ('server.mjs', 'auth.mjs', 'recognition.mjs', 'model-progress.mjs',
@@ -81,7 +86,7 @@ def verify_bundle(bundle):
     payload = ''.join(json.dumps(request) + '\n' for request in requests)
     # A different cwd catches accidentally relying on the development project.
     with tempfile.TemporaryDirectory(prefix='mathflow-bundle-check-') as folder:
-        subprocess.run([str(python), '-I', '-c', IMPORT_PROBE], cwd=folder, env=env, check=True, timeout=180)
+        subprocess.run([str(python), '-I', '-B', '-c', IMPORT_PROBE], cwd=folder, env=env, check=True, timeout=180)
         result = subprocess.run([str(python), '-s', '-B', '-u', str(core / 'recognition_worker.py')],
                                 cwd=folder, env=env, input=payload, encoding='utf-8', errors='replace',
                                 capture_output=True, timeout=120, check=True)
@@ -92,14 +97,50 @@ def verify_bundle(bundle):
     print('Bundled worker: preview and editable Word fraction OK:', bundle)
 
 
+MODEL_NAMES = frozenset({'PP-FormulaNet-S', 'PP-FormulaNet_plus-S', 'PP-FormulaNet_plus-M', 'PP-FormulaNet_plus-L', 'UniMERNet'})
+
+
+def verify_model(bundle, model, image):
+    """Real model inference with the packaged worker; may use/download model cache."""
+    if model not in MODEL_NAMES:
+        raise ValueError('Unknown model: ' + model)
+    from PIL import Image, ImageOps
+    with Image.open(image) as source:
+        rgb = ImageOps.exif_transpose(source).convert('RGB')
+        rgb.thumbnail((2400, 2400))
+        out = io.BytesIO()
+        rgb.save(out, 'JPEG', quality=90)
+    bundle = bundle.resolve()
+    runtime, core = bundle / 'python', bundle / 'core'
+    env = isolated_environment(runtime)
+    env.update(MATHFLOW_DESKTOP='1', MATHFLOW_MODEL=model, MATHFLOW_CPU_THREADS='4')
+    req = {'id': 'model-smoke', 'action': 'recognize-photo',
+           'image': base64.b64encode(out.getvalue()).decode('ascii')}
+    with tempfile.TemporaryDirectory(prefix='mathflow-model-check-') as folder:
+        result = subprocess.run([str(runtime / 'python.exe'), '-s', '-B', '-u', str(core / 'recognition_worker.py')],
+                                cwd=folder, env=env, input=json.dumps(req)+'\n', encoding='utf-8',
+                                errors='replace', capture_output=True, check=True, timeout=900)
+    print(result.stderr[-4000:], file=sys.stderr)
+    replies = [json.loads(line[len('MATHFLOW:'):]) for line in result.stdout.splitlines() if line.startswith('MATHFLOW:')]
+    reply = replies[0] if len(replies) == 1 else {}
+    if reply.get('id') != 'model-smoke' or reply.get('error') or not reply.get('result', {}).get('latex', '').strip():
+        raise RuntimeError(f'Real model smoke failed: {reply.get("error", "missing or empty reply")}')
+    print('Bundled model inference OK:', model, reply['result'])
+    print('Inspect the recognized LaTeX for correctness; a nonempty reply does not prove accuracy.')
+
+
 def main():
     if sys.platform != 'win32' or sys.version_info[:2] != (3, 12) or struct.calcsize('P') != 8:
         raise SystemExit('Run using 64-bit Python 3.12 on Windows.')
     if len(sys.argv) == 3 and sys.argv[1] == '--verify':
         verify_bundle(Path(sys.argv[2]))
         return
-    if len(sys.argv) != 1:
-        raise SystemExit('Usage: stage.py [--verify resources-directory]')
+    if len(sys.argv) == 5 and sys.argv[1] == '--verify-model':
+        verify_model(Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]))
+        return
+    full = sys.argv[1:] == ['--full']
+    if len(sys.argv) != 1 and not full:
+        raise SystemExit('Usage: stage.py [--full | --verify resources-directory | --verify-model resources-directory model image]')
     if sys.prefix == sys.base_prefix:
         raise SystemExit('Run with the project .venv Python, not the system Python.')
     base = Path(sys.base_prefix)
@@ -126,6 +167,8 @@ def main():
     shutil.copytree(base / 'Lib', runtime / 'Lib', ignore=shutil.ignore_patterns('site-packages', '__pycache__'))
     shutil.copytree(base / 'DLLs', runtime / 'DLLs')
     shutil.copytree(packages, runtime / 'Lib' / 'site-packages', ignore=shutil.ignore_patterns('__pycache__'))
+    report = cleanup(runtime, full=full)
+    write_report(report, STAGE / 'python-size-report.json')
     for name in CORE_FILES:
         shutil.copy2(ROOT / name, core / name)
     # Only the compiled/public interface is needed; no root .env, model cache or personal files.
@@ -133,7 +176,7 @@ def main():
     verify_bundle(STAGE)
     # Names and versions only: avoid pip freeze local file paths and credentials.
     from importlib.metadata import distributions
-    inventory = sorted({f'{d.metadata["Name"]}=={d.version}' for d in distributions(path=[str(packages)]) if d.metadata['Name']}, key=str.lower)
+    inventory = sorted({f'{d.metadata["Name"]}=={d.version}' for d in distributions(path=[str(runtime / 'Lib' / 'site-packages')]) if d.metadata['Name']}, key=str.lower)
     (STAGE / 'python-packages.txt').write_text('\n'.join(inventory) + '\n', encoding='utf-8')
     print('Windows runtime staged successfully:', STAGE)
 

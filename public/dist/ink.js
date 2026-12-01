@@ -18,7 +18,7 @@ let selection = null, anchor = null;
 let collection = [];
 const activeStrokes = () => selection ? selectStrokes(strokes, selection) : strokes;
 let strokes = [], history = [], current = null, pointer = null, tool = 'pen', busy = false, configured = false;
-let desktopMode = false;
+let desktopMode = false, modelSleeping = false;
 let version = 0, autoRunning = false, timer = null;
 let mode = 'ink';
 const modeInk = get('nav-ink'), modePhoto = get('nav-photo'), photoFile = get('photo-file'), photoRecognize = get('photo-recognize'), photoReset = get('photo-reset'), photoRemove = get('photo-remove'), photoPad = get('photo-pad');
@@ -54,7 +54,7 @@ function cancelAuto() { if (timer !== null) {
     clearTimeout(timer);
     timer = null;
 } }
-function scheduleAuto() { cancelAuto(); if (mode !== 'ink' || !auto.checked || !configured || pointer !== null || !activeStrokes().length || busy)
+function scheduleAuto() { cancelAuto(); if (mode !== 'ink' || !auto.checked || !configured || modelSleeping || pointer !== null || !activeStrokes().length || busy)
     return; timer = setTimeout(() => { timer = null; void request('recognize', true); }, Number(autoDelay.value)); }
 function pref(key, value) { try {
     if (value !== undefined)
@@ -373,14 +373,15 @@ function connectionText(value) { const el = get('connection'); if (el.textConten
     el.textContent = value; }
 function showModel(state, message, percent, unit) {
     modelPanel.hidden = state === 'ready';
-    modelProgress.hidden = state === 'error';
-    modelRetry.hidden = state !== 'error';
+    modelProgress.hidden = state === 'error' || state === 'sleeping';
+    modelRetry.hidden = !['error', 'sleeping'].includes(state);
+    modelRetry.textContent = state === 'sleeping' ? 'Подготовить нейросеть' : 'Повторить подготовку';
     if (typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= 100)
         modelProgress.value = percent;
     else
         modelProgress.removeAttribute('value');
     connectionText(message + (typeof percent === 'number' && Number.isFinite(percent) ? ` ${percent}%${typeof unit === 'string' ? ` (${unit})` : ''}` : ''));
-    modelHelp.textContent = state === 'error' ? 'Можно продолжать рисовать и пользоваться библиотекой. Повторите подготовку.' : 'Можно рисовать и открывать библиотеку. Распознавание и экспорт станут доступны после подготовки.';
+    modelHelp.textContent = state === 'sleeping' ? 'Распознавание загрузит модель автоматически. Экспорт Word доступен без модели. Автораспознавание приостановлено.' : state === 'releasing' ? 'Освобождаем память. Можно продолжать рисовать.' : state === 'error' ? 'Можно продолжать рисовать и пользоваться библиотекой. Повторите подготовку.' : 'Можно рисовать и открывать библиотеку. Распознавание и экспорт станут доступны после подготовки.';
 }
 let statusPolling = false;
 async function pollConnection() {
@@ -394,7 +395,8 @@ async function pollConnection() {
             throw Error('status');
         const r = await response.json();
         desktopMode = r.desktop === true;
-        configured = r.configured === true && (!desktopMode || r.model?.state === 'ready');
+        modelSleeping = desktopMode && r.model?.state === 'sleeping';
+        configured = r.configured === true && (!desktopMode || r.model?.state === 'ready' || modelSleeping);
         if (desktopMode) {
             const m = r.model;
             showModel(r.configured !== true ? 'error' : m?.state || 'waiting', r.configured !== true ? 'Python недоступен' : m?.message || 'Подготавливаем нейросеть…', m?.percent, m?.unit);
@@ -410,7 +412,7 @@ async function pollConnection() {
     }
     finally {
         statusPolling = false;
-        if (!configured)
+        if (!configured || modelSleeping)
             cancelAuto();
         if (wasReady !== configured)
             update();

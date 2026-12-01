@@ -28,6 +28,7 @@ export function validateParagraphs(values){
  let total=0;return values.map(p=>{if(!p||!['title','heading','body','formula'].includes(p.style)||!Array.isArray(p.parts)||!p.parts.length||p.parts.length>500)throw Error('Некорректный абзац.');const parts=p.parts.map(part=>{if(!part||!['math','text'].includes(part.kind)||typeof part.value!=='string'||part.value.length>20000)throw Error('Некорректный текст или формула.');total+=part.value.length;if(total>300000)throw Error('Документ слишком большой.');return {kind:part.kind,value:part.kind==='math'?validateLatex(part.value):part.value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'')};});if(p.style==='formula'&&(parts.length!==1||parts[0].kind!=='math'))throw Error('Ожидается одна формула.');return {style:p.style,parts};});
 }
 let worker=null, pending=null, serial=0, workerFamily=null, formulaPrepared=false;
+export const workerRunning=()=>worker!==null;
 export const formulaReady=()=>worker!==null&&workerFamily==='formula'&&formulaPrepared;
 let progress={phase:'idle',percent:null,unit:null,message:'Готово к работе.'};
 export const modelProgress=()=>({...progress});
