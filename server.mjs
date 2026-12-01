@@ -7,7 +7,7 @@ const desktop=process.env.MATHFLOW_DESKTOP==='1';
 const desktopToken=process.env.MATHFLOW_DESKTOP_TOKEN||'';
 if(desktop&&!/^[a-f0-9]{64}$/.test(desktopToken))throw Error('Missing desktop token');
 if(!desktop)try{process.loadEnvFile(new URL('./.env',import.meta.url));}catch(e){if(e.code!=='ENOENT')throw e;}
-const {configured,runLocal,stopWorker,shutdownWorker,modelProgress}=await import('./recognition.mjs');
+const {configured,runLocal,stopWorker,shutdownWorker,modelProgress,formulaReady}=await import('./recognition.mjs');
 const files={'/dist/visual-editor.js':['dist/visual-editor.js','text/javascript; charset=utf-8'],'/dist/visual-formula.js':['dist/visual-formula.js','text/javascript; charset=utf-8'],'/dist/tour.js':['dist/tour.js','text/javascript; charset=utf-8'],'/workspace.css':['workspace.css','text/css; charset=utf-8'],'/login.css':['login.css','text/css; charset=utf-8'],'/dist/account-storage.js':['dist/account-storage.js','text/javascript; charset=utf-8'],'/dist/mathml.js':['dist/mathml.js','text/javascript; charset=utf-8'],'/dist/stabilize.js':['dist/stabilize.js','text/javascript; charset=utf-8'],'/page.css':['page.css','text/css; charset=utf-8'],'/dist/page.js':['dist/page.js','text/javascript; charset=utf-8'],'/dist/page-layout.js':['dist/page-layout.js','text/javascript; charset=utf-8'],'/dist/export-client.js':['dist/export-client.js','text/javascript; charset=utf-8'],'/dist/doc-export.js':['dist/doc-export.js','text/javascript; charset=utf-8'],'/accessibility.css':['accessibility.css','text/css; charset=utf-8'],'/dist/accessibility.js':['dist/accessibility.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/ink':['ink.html','text/html; charset=utf-8'],'/ink.css':['ink.css','text/css; charset=utf-8'],'/dist/library.js':['dist/library.js','text/javascript; charset=utf-8'],'/dist/library-ui.js':['dist/library-ui.js','text/javascript; charset=utf-8'],'/dist/photo.js':['dist/photo.js','text/javascript; charset=utf-8'],'/dist/selection.js':['dist/selection.js','text/javascript; charset=utf-8'],'/dist/ink.js':['dist/ink.js','text/javascript; charset=utf-8'],'/dist/document.js':['dist/document.js','text/javascript; charset=utf-8'],'/dist/app.js':['dist/app.js','text/javascript; charset=utf-8'],'/dist/parser.js':['dist/parser.js','text/javascript; charset=utf-8'],'/dist/render.js':['dist/render.js','text/javascript; charset=utf-8']};
 const port=Number(process.env.PORT||3000);
 const host=desktop?'127.0.0.1':process.env.HOST||'127.0.0.1';
@@ -31,6 +31,16 @@ if(desktop){process.stdin.resume();process.stdin.on('end',shutdown);}
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,shutdown);
 const send=(res,status,obj)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj));};
 let busy=false;
+// Model readiness is independent of generic worker progress (preview/export also emit ready).
+let preparation={state:'waiting',message:'Ожидаем запуска нейросети…'};
+function desktopModel(){
+ if(preparation.state==='loading'){
+  const p=modelProgress();
+  return {state:'loading',message:['loading','download'].includes(p.phase)?p.message:'Подготавливаем нейросеть…',percent:p.phase==='download'?p.percent:null,unit:p.phase==='download'?p.unit:null};
+ }
+ if(preparation.state==='ready'&&!formulaReady())return {state:'error',message:'Нейросеть остановилась. Повторите подготовку.'};
+ return {...preparation,percent:null,unit:null};
+}
 createServer(async(req,res)=>{
  const path=req.url?.split('?')[0];
  if(desktop&&(req.headers.host!=='127.0.0.1:'+port||!timingSafeEqual(hash(String(req.headers['x-mathflow-desktop']||'')),hash(desktopToken)))){send(res,403,{error:'Доступ только из MathFlow Desktop.'});return;}
@@ -39,17 +49,18 @@ createServer(async(req,res)=>{
  if(desktop&&path==='/api/desktop/prepare'&&req.method==='POST'){
   if(busy){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
   busy=true;
-  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>1024){send(res,413,{error:'Запрос слишком большой.'});return;}}const input=JSON.parse(body);if(!['prepare-model','prepare-text'].includes(input.action))throw Error('Неизвестная модель.');send(res,200,await runLocal(input.action,input));}catch(e){console.error(e);send(res,400,{error:friendlyError(e.message)});}finally{busy=false;}return;
+  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>1024){send(res,413,{error:'Запрос слишком большой.'});return;}}const input=JSON.parse(body);if(!['prepare-model','prepare-text'].includes(input.action))throw Error('Неизвестная модель.');if(input.action==='prepare-model')preparation={state:'loading',message:'Подготавливаем нейросеть…'};try{const result=await runLocal(input.action,input);if(input.action==='prepare-model')preparation={state:'ready',message:'Распознавание доступно'};send(res,200,result);}catch(e){if(input.action==='prepare-model')preparation={state:'error',message:friendlyError(e.message)};throw e;}}catch(e){console.error(e);send(res,400,{error:friendlyError(e.message)});}finally{busy=false;}return;
  }
  if(await auth.handle(req,res,path))return;
  const user=auth.getUser(req);
  if(auth.enabled&&!user&&path!=='/login.css'){if(path?.startsWith('/api/')){send(res,401,{error:'Войдите через Google повторно.'});}else{res.writeHead(303,{'Location':'/login','Cache-Control':'no-store'});res.end();}return;}
  if(!auth.enabled&&!authorized(req)){res.writeHead(401,{'WWW-Authenticate':'Basic realm="MathFlow", charset="UTF-8"','Cache-Control':'no-store'});res.end('Authentication required');return;}
 
- if(path==='/api/ink/status'&&req.method==='GET'){send(res,200,{configured:configured(),desktop});return;}
+ if(path==='/api/ink/status'&&req.method==='GET'){send(res,200,{configured:configured(),desktop,...(desktop?{model:desktopModel()}: {})});return;}
  if(['/api/ink/recognize','/api/ink/recognize-photo','/api/ink/preview','/api/ink/word','/api/ink/word-all','/api/ink/recognize-text'].includes(path)&&req.method==='POST'){
   if(!origins.has(req.headers.origin)||req.headers['content-type']?.split(';')[0].trim()!=='application/json'){send(res,403,{error:'Запрос разрешён только с адреса MathFlow.'});return;}
-  if(busy){send(res,429,{error:'Дождись окончания текущего распознавания.'});return;}
+  if(busy){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
+  if(desktop&&desktopModel().state!=='ready'){send(res,503,{error:'Нейросеть ещё не готова. Дождитесь подготовки или повторите её.'});return;}
   if(recognitionPaths.has(path)){
    if(Date.now()-windowStart>=60000){windowStart=Date.now();recognitionCount=0;accountCounts.clear();}
    if(recognitionCount>=maxPerMinute){res.setHeader('Retry-After',String(Math.max(1,Math.ceil((60000-Date.now()+windowStart)/1000))));send(res,429,{error:'Слишком много запросов. Повтори через минуту.'});return;}
@@ -58,7 +69,7 @@ createServer(async(req,res)=>{
   }
   busy=true;
   try{let body='';for await(const chunk of req){body+=chunk;if(body.length>(['/api/ink/recognize-photo','/api/ink/recognize-text'].includes(path)?8_100_000:1_000_000)){send(res,413,{error:'Слишком большой рисунок.'});return;}}
-   const input=JSON.parse(body);const action=path.split('/').pop();const data=await runLocal(action,input);if(action==='word'||action==='word-all'){const docx=Buffer.from(data.docx,'base64');res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','Content-Disposition':action==='word-all'?'attachment; filename=mathflow-formulas.docx':'attachment; filename=mathflow-formula.docx','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(docx);}else send(res,200,data);
+   const input=JSON.parse(body);const action=path.split('/').pop();const started=performance.now();const data=await runLocal(action,input);if(desktop&&recognitionPaths.has(path))console.log('MATHFLOW_METRIC '+JSON.stringify({action,requestMs:Math.round(performance.now()-started),inferenceSeconds:data.seconds??null}));if(action==='word'||action==='word-all'){const docx=Buffer.from(data.docx,'base64');res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','Content-Disposition':action==='word-all'?'attachment; filename=mathflow-formulas.docx':'attachment; filename=mathflow-formula.docx','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(docx);}else send(res,200,data);
   }catch(e){if(desktop){console.error(e);send(res,400,{error:friendlyError(e.message)});}else send(res,400,{error:e.message||'Ошибка распознавания.'});}finally{busy=false;}return;
  }
  if(req.method==='GET'&&(path==='/'||path==='/page')){res.writeHead(302,{'Location':path==='/page'?'/ink#photo':'/ink','Cache-Control':'no-store'});res.end();return;}

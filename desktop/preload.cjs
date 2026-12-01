@@ -15,6 +15,7 @@ window.addEventListener('DOMContentLoaded',()=>{
   if(location.protocol==='file:'&&location.pathname.endsWith('/startup.html')){
     document.documentElement.dataset.theme=new URLSearchParams(location.search).get('theme')==='dark'?'dark':'light';
   }else if(location.origin==='http://127.0.0.1:37642'){
+    document.getElementById?.('model-retry')?.addEventListener('click',()=>ipcRenderer.send('mathflow-retry-model'));
     let last;const notify=()=>{const t=document.documentElement.dataset.theme;if((t==='dark'||t==='light')&&t!==last){last=t;ipcRenderer.send('mathflow-theme-changed',t);}};
     new MutationObserver(notify).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});notify();
   }

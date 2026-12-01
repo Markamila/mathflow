@@ -367,8 +367,60 @@ if (savedWidth >= 2 && savedWidth <= 12)
     thickness.value = String(savedWidth);
 get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
-update();
-fetch('/api/ink/status').then(r => r.json()).then(r => { desktopMode = r.desktop === true; configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
+update(); // Poll the real model state separately from the current recognition result.
+const modelPanel = get('model-preparation'), modelProgress = get('model-progress'), modelHelp = get('model-help'), modelRetry = get('model-retry');
+function connectionText(value) { const el = get('connection'); if (el.textContent !== value)
+    el.textContent = value; }
+function showModel(state, message, percent, unit) {
+    modelPanel.hidden = state === 'ready';
+    modelProgress.hidden = state === 'error';
+    modelRetry.hidden = state !== 'error';
+    if (typeof percent === 'number' && Number.isFinite(percent) && percent >= 0 && percent <= 100)
+        modelProgress.value = percent;
+    else
+        modelProgress.removeAttribute('value');
+    connectionText(message + (typeof percent === 'number' && Number.isFinite(percent) ? ` ${percent}%${typeof unit === 'string' ? ` (${unit})` : ''}` : ''));
+    modelHelp.textContent = state === 'error' ? 'Можно продолжать рисовать и пользоваться библиотекой. Повторите подготовку.' : 'Можно рисовать и открывать библиотеку. Распознавание и экспорт станут доступны после подготовки.';
+}
+let statusPolling = false;
+async function pollConnection() {
+    if (statusPolling)
+        return;
+    statusPolling = true;
+    const wasReady = configured;
+    try {
+        const response = await fetch('/api/ink/status', { signal: AbortSignal.timeout(3000) });
+        if (!response.ok)
+            throw Error('status');
+        const r = await response.json();
+        desktopMode = r.desktop === true;
+        configured = r.configured === true && (!desktopMode || r.model?.state === 'ready');
+        if (desktopMode) {
+            const m = r.model;
+            showModel(r.configured !== true ? 'error' : m?.state || 'waiting', r.configured !== true ? 'Python недоступен' : m?.message || 'Подготавливаем нейросеть…', m?.percent, m?.unit);
+        }
+        else
+            connectionText(configured ? 'Распознавание доступно' : 'Распознавание недоступно');
+    }
+    catch {
+        configured = false;
+        connectionText('Сервер недоступен');
+        if (desktopMode)
+            showModel('error', 'Локальный сервер недоступен', null, null);
+    }
+    finally {
+        statusPolling = false;
+        if (!configured)
+            cancelAuto();
+        if (wasReady !== configured)
+            update();
+        if (!wasReady && configured && !latex.value.trim())
+            scheduleAuto();
+        if (desktopMode || !configured)
+            setTimeout(() => void pollConnection(), configured ? 2000 : 500);
+    }
+}
+void pollConnection();
 const libraryDialog = get('library-options');
 const settingsPanel = get('settings-panel');
 function openLibrary(category = 'all', focusTitle = false) {

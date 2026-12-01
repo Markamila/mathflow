@@ -155,3 +155,9 @@ body.ink-screen.single-workspace>main {scrollbar-gutter:stable}
 .single-workspace .recent-meta{font-size:.86rem}
 .single-workspace .library-preview{min-height:2.5em;overflow:auto;padding:8px 0;font-size:1.25rem;overflow-wrap:anywhere}
 .single-workspace .lib-item details{margin:6px 0}
+
+/* Model preparation is non-modal; keep drawing and library controls available. */
+.single-workspace #model-preparation {margin:.4rem 0 .6rem;max-width:38rem}
+.single-workspace #model-preparation[hidden],.single-workspace #model-progress[hidden],.single-workspace #model-retry[hidden] {display:none}
+.single-workspace #model-progress {display:block;width:100%;height:.6rem;accent-color:#456e63}
+.single-workspace #model-help {margin:.35rem 0}

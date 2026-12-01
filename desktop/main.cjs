@@ -17,6 +17,8 @@ const models = {
   'UniMERNet': 'Альтернативная — UniMERNet'
 };
 let win, child, updater, quitting = false, ready = false, preparing = false, model, logfile;
+const launchStarted=performance.now();
+function metric(name,ms){log('MATHFLOW_METRIC '+JSON.stringify({name,ms:Math.round(ms),model,version:app.getVersion()})+'\n');}
 const core = app.isPackaged ? path.join(process.resourcesPath, 'core') : path.resolve(__dirname, '..');
 const python = app.isPackaged ? path.join(process.resourcesPath, 'python', 'python.exe') : path.join(core, '.venv', 'Scripts', 'python.exe');
 const preferences = () => path.join(app.getPath('userData'), 'desktop-settings.json');
@@ -32,23 +34,23 @@ function readModel() {
 function log(s) { try { fs.appendFileSync(logfile, s); } catch {} }
 function localURL(url) { try { return new URL(url).origin === ORIGIN; } catch { return false; } }
 function systemResources(){return resources(os.totalmem(),os.freemem());}
-function startupStatus(state){if(!win||win.isDestroyed()||quitting)return;const r=systemResources();if(win.webContents.getURL().startsWith('file:'))win.webContents.send('mathflow-startup-status',{...state,model:models[model],memory:`ОЗУ: свободно ${r.free} из ${r.total} ГБ. Рекомендация: ${models[r.recommended]}`});else if(preparing)win.setTitle('MathFlow — '+state.message+(state.percent==null?'':` ${state.percent}% (${state.unit})`));}
+function startupStatus(state){if(!win||win.isDestroyed()||quitting)return;const r=systemResources();if(win.webContents.getURL().startsWith('file:'))win.webContents.send('mathflow-startup-status',{...state,model:models[model],memory:`ОЗУ: свободно ${r.free} из ${r.total} ГБ. Рекомендация: ${models[r.recommended]}`});}
 async function resourceDialog(){const r=systemResources();await dialog.showMessageBox(win,{type:'info',title:'Ресурсы компьютера',message:`Свободно ${r.free} из ${r.total} ГБ ОЗУ`,detail:`Выбрана: ${models[model]}\nРекомендуется: ${models[r.recommended]}\n\nРекомендация ориентировочная, зависит от свободной памяти. Модель можно сменить в меню «Распознавание».`});}
 function openEditor() { if (win && !win.isDestroyed()) return win.loadURL(ORIGIN + '/ink'); }
 function showError(title, err) { const opts={type:'error',title,message:title,detail:String(err) + '\nЖурнал: ' + logfile}; return win && !win.isDestroyed() ? dialog.showMessageBox(win,opts) : dialog.showMessageBox(opts); }
 async function prepare(action = 'prepare-model', lang) {
   if (!ready || preparing || quitting) return;
   preparing = true;
-  win.setTitle('MathFlow — подготовка модели');
-  startupStatus({message:'Подготавливаем модель…',percent:null});
-  let polling=false;const timer=setInterval(async()=>{if(polling||quitting)return;polling=true;try{const r=await fetch(ORIGIN+'/api/desktop/progress',{headers:{'X-MathFlow-Desktop':token},signal:AbortSignal.timeout(2000)});if(r.ok&&preparing)startupStatus(await r.json());}catch{}finally{polling=false;}},350);
+  const started=performance.now();
+  // The editor polls authenticated server state; no blocking modal or title changes.
   try {
     const response = await fetch(ORIGIN + '/api/desktop/prepare', {method:'POST', headers:{'Content-Type':'application/json','X-MathFlow-Desktop':token,'Origin':ORIGIN}, body:JSON.stringify({action,lang}), signal:AbortSignal.timeout(31*60*1000)});
     let data;try{data=await response.json();}catch{throw Error('Локальный сервер не вернул результат.');}
     if (!response.ok) throw Error(data.error || `HTTP ${response.status}`);
+    if(action==='prepare-model')metric('modelReady',performance.now()-started);
     if (action === 'prepare-text' && !quitting) await dialog.showMessageBox(win,{type:'info',message:'Модели распознавания текста подготовлены.'});
-  } catch (e) { if (!quitting) {log(String(e)+'\n');await showError('Не удалось подготовить модель. Повторите попытку в меню «Распознавание».', /[А-Яа-яЁё]/.test(e.message)?e.message:'Проверьте интернет, свободную память и журнал.');} }
-  finally { clearInterval(timer);preparing = false; if (win && !win.isDestroyed()) win.setTitle('MathFlow Desktop'); }
+  } catch (e) { if (!quitting) {log('Model preparation: '+String(e)+'\n');metric('modelPreparationFailed',performance.now()-started);} }
+  finally { preparing = false; }
 }
 function menu() {
   const recommended=systemResources().recommended;
@@ -84,6 +86,10 @@ async function launch() {
     if(!win||win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!localURL(event.senderFrame?.url)||!['light','dark'].includes(theme))return;
     try{fs.writeFileSync(themeFile(),JSON.stringify({theme}));}catch(e){log(String(e)+'\n');}
   });
+  ipcMain.on('mathflow-retry-model',event=>{
+    if(!win||win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!localURL(event.senderFrame?.url))return;
+    void prepare();
+  });
   await win.loadFile(path.join(__dirname,'startup.html'),{query:{theme:startupTheme()}});
   startupStatus({message:'Запускаем локальный сервер…',percent:null});
   if(!fs.existsSync(python)) throw Error('Не найден Python: '+python);
@@ -105,9 +111,13 @@ async function launch() {
   if(!ok)throw Error('Локальный сервер не запустился. Возможно, занят порт '+PORT+'.');
   if(quitting)return;
   ready=true;
-  // The first launch downloads model weights; later launches use the local cache.
-  await prepare();
-  if(!quitting){updater=createUpdater({window:()=>win,log,canInstall:()=>!preparing&&!quitting});menu();win.setMenu(Menu.getApplicationMenu());await openEditor();if(!quitting)void updater.run();}
+  updater=createUpdater({window:()=>win,log,canInstall:()=>!preparing&&!quitting});
+  menu();win.setMenu(Menu.getApplicationMenu());
+  // Render the workspace first. Preparation does not block opening or drawing.
+  await openEditor();
+  if(quitting)return;
+  metric('workspaceLoaded',performance.now()-launchStarted);
+  void prepare().then(()=>{if(!quitting)void updater.run();});
 }
 if(!app.requestSingleInstanceLock()) app.quit();
 else {

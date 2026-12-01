@@ -24,7 +24,9 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  assert.deepEqual(await (await fetch(origin+'/health',{headers})).json(),{ok:true,desktopToken:token});
  assert.equal((await fetch(origin+'/api/desktop/progress')).status,403);
  const progress=await fetch(origin+'/api/desktop/progress',{headers});assert.equal(progress.status,200);assert.equal((await progress.json()).phase,'idle');
- const status=await fetch(origin+'/api/ink/status',{headers});assert.equal((await status.json()).desktop,true);
+ const status=await fetch(origin+'/api/ink/status',{headers});const initial=await status.json();assert.equal(initial.desktop,true);assert.equal(initial.model.state,'waiting');
+ assert.equal((await fetch(origin+'/api/ink/status')).status,403);
+ assert.equal((await fetch(origin+'/api/ink/preview',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{"latex":"x"}'})).status,503);
  const page=await fetch(origin+'/ink',{headers,redirect:'manual'});assert.equal(page.status,200);const html=await page.text();assert.match(html,/MathFlow/);
  // Test the actual HTTP module graph, not a bundled or injected substitute.
  const seen=new Set();
@@ -44,7 +46,7 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  assert.equal((await fetch(origin+'/api/ink/word-document',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,404);
  const prepare=body=>fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await prepare({action:'invalid'})).status,400);
- const r=await prepare({action:'prepare-model'});assert.equal(r.status,400);assert.match((await r.json()).error,/Python/);
+ const r=await prepare({action:'prepare-model'});assert.equal(r.status,400);assert.match((await r.json()).error,/Python/);assert.equal((await (await fetch(origin+'/api/ink/status',{headers})).json()).model.state,'error');
  const exited=once(child,'exit');child.stdin.end();assert.deepEqual(await exited,[0,null]);
 });
 
@@ -70,6 +72,9 @@ from pathlib import Path
 class FormulaRecognition:
     def __init__(self, **kw):
         folder = Path(__file__).parent
+        if (folder / 'fail-once').exists():
+            (folder / 'fail-once').unlink()
+            raise RuntimeError('simulated model preparation failure')
         (folder / 'pid').write_text(str(os.getpid()), encoding='ascii')
         print('Fetching 6 files:  33%|xx| 2/6', file=sys.stderr, flush=True)
         deadline = time.monotonic() + 15
@@ -84,6 +89,11 @@ class FormulaRecognition:
   let log='';child.stderr.on('data',b=>{log=(log+String(b)).slice(-12000);});
   await new Promise((resolve,reject)=>{let output='';child.stdout.on('data',b=>{output+=String(b);if(output.includes('MathFlow:'))resolve();});child.once('error',reject);child.once('exit',c=>reject(Error('early exit '+c+'\n'+log)));});
   const headers={'X-MathFlow-Desktop':token};
+  const getState=async()=> (await (await fetch(origin+'/api/ink/status',{headers})).json()).model;
+  assert.equal((await getState()).state,'waiting');
+  await writeFile(join(folder,'fail-once'),'');
+  const failed=await fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{"action":"prepare-model"}'});
+  assert.equal(failed.status,400);assert.equal((await getState()).state,'error');
   let settled=false;
   prep=fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{"action":"prepare-model"}',signal:AbortSignal.timeout(20000)}).then(async r=>({status:r.status,body:await r.text()})).finally(()=>{settled=true;});
   prep.catch(()=>{});
@@ -96,17 +106,26 @@ class FormulaRecognition:
    if(p.percent===33&&p.unit==='файлы'){observed=true;break;}
    await new Promise(r=>setTimeout(r,60));
   }
+  const loading=await getState();assert.equal(loading.state,'loading');assert.equal(loading.percent,33);assert.equal(loading.unit,'файлы');
+  assert.equal((await fetch(origin+'/api/ink/recognize',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,429);
+  assert.equal((await fetch(origin+'/api/ink/word',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{"latex":"x"}'})).status,429);
   await writeFile(join(folder,'continue'),'');
   const response=await prep;
   assert.equal(response.status,200,`Preparation response: ${response.body}\nWorker log: ${log}`);
   assert.equal(observed,true,`33% progress was not observed.\nWorker log: ${log}`);
-  assert.deepEqual(JSON.parse(response.body),{ready:true});
+  assert.deepEqual(JSON.parse(response.body),{ready:true});assert.equal((await getState()).state,'ready');
   assert.equal((await (await fetch(origin+'/api/desktop/progress',{headers})).json()).phase,'ready');
   const pid=Number(await readFile(join(folder,'pid'),'utf8'));
   assert.ok(Number.isInteger(pid)&&pid>0);
   assert.doesNotThrow(()=>process.kill(pid,0));
+  process.kill(pid);
+  const end=Date.now()+3000;while((await getState()).state==='ready'&&Date.now()<end)await new Promise(r=>setTimeout(r,50));
+  assert.equal((await getState()).state,'error');
+  const retry=await fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:'{"action":"prepare-model"}'});
+  assert.equal(retry.status,200);assert.equal((await getState()).state,'ready');
+  const newPid=Number(await readFile(join(folder,'pid'),'utf8'));
   child.stdin.end();assert.deepEqual(await exited,[0,null]);
-  assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+  assert.throws(()=>process.kill(newPid,0),{code:'ESRCH'});
  }finally{
   if(child&&child.exitCode===null&&child.signalCode===null){
    child.stdin.end();
