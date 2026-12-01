@@ -23,4 +23,8 @@ assert.equal(chooseRelease([rel('2.0.0-rc.2')]).url, 'https://github.com/Markami
 assert.equal(chooseRelease([rel('evil')]), null);
 assert.equal(chooseRelease([rel('2.0.0-rc.2'), rel('2.0.0-rc.3')]).url, 'https://github.com/Markamila/mathflow/releases/download/v2.0.0-rc.3/MathFlow-Setup-2.0.0-rc.3.exe');
 assert.equal(chooseRelease([rel('2.0.0-rc.2'), rel('2.0.0-rc.3', true)]).version, '2.0.0-rc.2');
-console.log('8 release selection checks passed');
+assert.equal(chooseRelease([rel('2.1.0-rc.1'), rel('2.0.0')]).version, '2.0.0');
+assert.equal(chooseRelease([rel('2.1.0-rc.1'), rel('2.1.0')]).version, '2.1.0');
+assert.equal(chooseRelease([rel('2.1.0-rc.1'), rel('2.1.0', false, false), rel('2.0.0')]).version, '2.0.0');
+assert.equal(chooseRelease([{...rel('2.1.0'), prerelease:true}, rel('2.0.0')]).version, '2.0.0');
+console.log('12 release selection checks passed');

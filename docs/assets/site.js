@@ -16,8 +16,8 @@ function chooseRelease(releases) {
     const asset=r.assets.find(a=>a.name===name && a.state==='uploaded' && Number.isSafeInteger(a.size) && a.size>0 && a.size<=2*1024**3);
     if(!asset || ![`${name}.sha256`,`${name}.update.json`].every(n=>r.assets.some(a=>a.name===n && a.state==='uploaded'))) return [];
     // The website does not verify Ed25519. The installed app verifies updates separately.
-    return [{parts,version,size:asset.size,url:`${releaseBase}/download/${r.tag_name}/${name}`}];
-  }).sort((a,b)=>compareVersions(b.parts,a.parts))[0] || null;
+    return [{parts,version,stable:parts[3]===3 && r.prerelease!==true,size:asset.size,url:`${releaseBase}/download/${r.tag_name}/${name}`}];
+  }).sort((a,b)=>Number(b.stable)-Number(a.stable)||compareVersions(b.parts,a.parts))[0] || null;
 }
 async function updateRelease(){
   const status=document.querySelector('[data-status]');

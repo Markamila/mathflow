@@ -1,6 +1,6 @@
 {
   "name": "mathflow-desktop",
-  "version": "2.1.0-alpha.3",
+  "version": "2.1.0",
   "description": "Локальное распознавание и редактирование математических формул",
   "author": "MathFlow",
   "private": true,
@@ -29,7 +29,11 @@
       "icon.ico",
       "updates.cjs",
       "update-controller.cjs",
-      "update-trust.json"
+      "update-trust.json",
+      "model-cache.cjs",
+      "model-manager.html",
+      "model-manager-preload.cjs",
+      "model-manager-ui.js"
     ],
     "extraResources": [
       {

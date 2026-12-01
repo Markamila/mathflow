@@ -19,7 +19,7 @@ except ImportError:  # direct script execution
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / 'desktop' / 'stage'
-CORE_FILES = ('server.mjs', 'auth.mjs', 'recognition.mjs', 'model-progress.mjs',
+CORE_FILES = ('server.mjs', 'desktop-assets.json', 'recognition.mjs', 'model-progress.mjs',
               'recognition_worker.py', 'word_export.py')
 REQUIRED = ('paddle', 'paddleocr', 'paddlex', 'PIL', 'latex2mathml')
 IMPORT_PROBE = '''import importlib, pathlib, sys, importlib.metadata
@@ -129,6 +129,23 @@ def verify_model(bundle, model, image):
     print('Inspect the recognized LaTeX for correctness; a nonempty reply does not prove accuracy.')
 
 
+def copy_desktop_assets(root, core):
+    """Copy only the desktop workspace assets. Never copy maps, legacy pages or data."""
+    assets = json.loads((root / 'desktop-assets.json').read_text(encoding='utf-8'))
+    import re
+    if not isinstance(assets, list) or len(assets) != len(set(assets)) or 'ink.html' not in assets:
+        raise RuntimeError('Invalid desktop assets manifest')
+    for name in assets:
+        if not isinstance(name, str) or not re.fullmatch(r'(?:ink\.html|[a-z-]+\.css|dist/[a-z-]+\.js)', name):
+            raise RuntimeError('Invalid desktop asset: ' + str(name))
+        source = root / 'public' / name
+        if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to((root / 'public').resolve()):
+            raise RuntimeError('Missing or unsafe desktop asset: ' + name)
+        dest = core / 'public' / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+
+
 def main():
     if sys.platform != 'win32' or sys.version_info[:2] != (3, 12) or struct.calcsize('P') != 8:
         raise SystemExit('Run using 64-bit Python 3.12 on Windows.')
@@ -172,7 +189,7 @@ def main():
     for name in CORE_FILES:
         shutil.copy2(ROOT / name, core / name)
     # Only the compiled/public interface is needed; no root .env, model cache or personal files.
-    shutil.copytree(ROOT / 'public', core / 'public', ignore=shutil.ignore_patterns('.env*', '.git', '*.log', '__pycache__'))
+    copy_desktop_assets(ROOT, core)
     verify_bundle(STAGE)
     # Names and versions only: avoid pip freeze local file paths and credentials.
     from importlib.metadata import distributions

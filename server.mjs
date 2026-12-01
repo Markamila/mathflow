@@ -1,24 +1,27 @@
 import {friendlyError} from './model-progress.mjs';
-import {createAuth} from './auth.mjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {timingSafeEqual,createHash} from 'node:crypto';
 const desktop=process.env.MATHFLOW_DESKTOP==='1';
 const desktopToken=process.env.MATHFLOW_DESKTOP_TOKEN||'';
-if(desktop&&!/^[a-f0-9]{64}$/.test(desktopToken))throw Error('Missing desktop token');
+const controlToken=process.env.MATHFLOW_CONTROL_TOKEN||'';
+if(desktop&&(!/^[a-f0-9]{64}$/.test(desktopToken)||!/^[a-f0-9]{64}$/.test(controlToken)||desktopToken===controlToken))throw Error('Missing or invalid desktop tokens');
 if(!desktop)try{process.loadEnvFile(new URL('./.env',import.meta.url));}catch(e){if(e.code!=='ENOENT')throw e;}
 const {configured,runLocal,stopWorker,shutdownWorker,modelProgress,formulaReady,workerRunning,validateInk,validatePhoto}=await import('./recognition.mjs');
 const files={'/dist/visual-editor.js':['dist/visual-editor.js','text/javascript; charset=utf-8'],'/dist/visual-formula.js':['dist/visual-formula.js','text/javascript; charset=utf-8'],'/dist/tour.js':['dist/tour.js','text/javascript; charset=utf-8'],'/workspace.css':['workspace.css','text/css; charset=utf-8'],'/login.css':['login.css','text/css; charset=utf-8'],'/dist/account-storage.js':['dist/account-storage.js','text/javascript; charset=utf-8'],'/dist/mathml.js':['dist/mathml.js','text/javascript; charset=utf-8'],'/dist/stabilize.js':['dist/stabilize.js','text/javascript; charset=utf-8'],'/page.css':['page.css','text/css; charset=utf-8'],'/dist/page.js':['dist/page.js','text/javascript; charset=utf-8'],'/dist/page-layout.js':['dist/page-layout.js','text/javascript; charset=utf-8'],'/dist/export-client.js':['dist/export-client.js','text/javascript; charset=utf-8'],'/dist/doc-export.js':['dist/doc-export.js','text/javascript; charset=utf-8'],'/accessibility.css':['accessibility.css','text/css; charset=utf-8'],'/dist/accessibility.js':['dist/accessibility.js','text/javascript; charset=utf-8'],'/style.css':['style.css','text/css; charset=utf-8'],'/ink':['ink.html','text/html; charset=utf-8'],'/ink.css':['ink.css','text/css; charset=utf-8'],'/dist/library.js':['dist/library.js','text/javascript; charset=utf-8'],'/dist/library-ui.js':['dist/library-ui.js','text/javascript; charset=utf-8'],'/dist/photo.js':['dist/photo.js','text/javascript; charset=utf-8'],'/dist/selection.js':['dist/selection.js','text/javascript; charset=utf-8'],'/dist/ink.js':['dist/ink.js','text/javascript; charset=utf-8'],'/dist/document.js':['dist/document.js','text/javascript; charset=utf-8'],'/dist/app.js':['dist/app.js','text/javascript; charset=utf-8'],'/dist/parser.js':['dist/parser.js','text/javascript; charset=utf-8'],'/dist/render.js':['dist/render.js','text/javascript; charset=utf-8']};
+const desktopAssets=desktop?new Set(JSON.parse(await readFile(new URL('./desktop-assets.json',import.meta.url),'utf8'))):null;
+const desktopApi=new Set(['/api/ink/status','/api/ink/recognize','/api/ink/recognize-photo','/api/ink/preview','/api/ink/word','/api/ink/word-all','/api/desktop/progress','/api/desktop/prepare','/api/desktop/unload']);
 const port=Number(process.env.PORT||3000);
 const host=desktop?'127.0.0.1':process.env.HOST||'127.0.0.1';
-const origins=new Set(['http://localhost:'+port,'http://127.0.0.1:'+port]);
+const origins=new Set(desktop?['http://127.0.0.1:'+port]:['http://localhost:'+port,'http://127.0.0.1:'+port]);
 for(const value of desktop?[]:[process.env.RENDER_EXTERNAL_URL,process.env.MATHFLOW_PUBLIC_ORIGIN]){
  if(value) origins.add(new URL(value).origin);
 }
-const auth=createAuth({clientId:desktop?'':process.env.GOOGLE_CLIENT_ID,clientSecret:desktop?'':process.env.GOOGLE_CLIENT_SECRET,origin:desktop?'http://127.0.0.1:'+port:new URL(process.env.MATHFLOW_PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:'+port).origin});
+const auth=desktop?null:(await import('./auth.mjs')).createAuth({clientId:process.env.GOOGLE_CLIENT_ID,clientSecret:process.env.GOOGLE_CLIENT_SECRET,origin:new URL(process.env.MATHFLOW_PUBLIC_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:'+port).origin});
 const accessPassword=desktop?'':process.env.MATHFLOW_ACCESS_PASSWORD||'';
 const expectedAuth='Basic '+Buffer.from('mathflow:'+accessPassword).toString('base64');
 const hash=s=>createHash('sha256').update(s).digest();
+const matches=(value,secret)=>timingSafeEqual(hash(String(value||'')),hash(secret));
 const authorized=req=>!accessPassword||timingSafeEqual(hash(req.headers.authorization||''),hash(expectedAuth));
 const recognitionPaths=new Set(['/api/ink/recognize','/api/ink/recognize-photo','/api/ink/recognize-text']);
 const maxPerMinute=Number(process.env.MATHFLOW_REQUESTS_PER_MINUTE||30);
@@ -64,10 +67,15 @@ function desktopModel(){
  if(preparation.state==='ready'&&!formulaReady())return {state:'error',message:'Нейросеть остановилась. Повторите подготовку.'};
  return {...preparation,percent:null,unit:null};
 }
-createServer(async(req,res)=>{
+const server=createServer({headersTimeout:10000,requestTimeout:30000,maxHeaderSize:16384},async(req,res)=>{
  const path=req.url?.split('?')[0];
- if(desktop&&(req.headers.host!=='127.0.0.1:'+port||!timingSafeEqual(hash(String(req.headers['x-mathflow-desktop']||'')),hash(desktopToken)))){send(res,403,{error:'Доступ только из MathFlow Desktop.'});return;}
- if(path==='/health'&&req.method==='GET'){send(res,200,desktop?{ok:true,desktopToken}:{ok:true});return;}
+ if(desktop){
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cache-Control','no-store');
+  if(req.headers.host!=='127.0.0.1:'+port||!matches(req.headers['x-mathflow-desktop'],desktopToken)||(req.headers.origin!==undefined&&!origins.has(req.headers.origin))){send(res,403,{error:'Доступ только из MathFlow Desktop.'});return;}
+  if(!desktopApi.has(path)&&!['/','/page','/health'].includes(path)&&!desktopAssets.has(files[path]?.[0])){send(res,404,{error:'Маршрут недоступен.'});return;}
+  if(['/api/desktop/prepare','/api/desktop/unload'].includes(path)&&!matches(req.headers['x-mathflow-control'],controlToken)){send(res,403,{error:'Операция доступна только через меню MathFlow.'});return;}
+ }
+ if(path==='/health'&&req.method==='GET'){send(res,200,{ok:true});return;}
  if(desktop&&path==='/api/desktop/progress'&&req.method==='GET'){send(res,200,modelProgress());return;}
  if(desktop&&path==='/api/desktop/unload'&&req.method==='POST'){
   if(busy||shuttingDown){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
@@ -76,14 +84,14 @@ createServer(async(req,res)=>{
  if(desktop&&path==='/api/desktop/prepare'&&req.method==='POST'){
   if(busy){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
   busy=true;clearIdle();
-  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>1024){send(res,413,{error:'Запрос слишком большой.'});return;}}const input=JSON.parse(body);if(!['prepare-model','prepare-text'].includes(input.action))throw Error('Неизвестная модель.');const result=input.action==='prepare-model'?await prepareFormula():await runLocal(input.action,input);send(res,200,result);}catch(e){console.error(e);send(res,400,{error:friendlyError(e.message)});}finally{busy=false;scheduleIdle();}return;
+  try{let body='';for await(const chunk of req){body+=chunk;if(body.length>1024){send(res,413,{error:'Запрос слишком большой.'});return;}}const input=JSON.parse(body);if(input.action!=='prepare-model')throw Error('Неизвестная модель.');const result=await prepareFormula();send(res,200,result);}catch(e){console.error(e);send(res,400,{error:friendlyError(e.message)});}finally{busy=false;scheduleIdle();}return;
  }
- if(await auth.handle(req,res,path))return;
- const user=auth.getUser(req);
- if(auth.enabled&&!user&&path!=='/login.css'){if(path?.startsWith('/api/')){send(res,401,{error:'Войдите через Google повторно.'});}else{res.writeHead(303,{'Location':'/login','Cache-Control':'no-store'});res.end();}return;}
- if(!auth.enabled&&!authorized(req)){res.writeHead(401,{'WWW-Authenticate':'Basic realm="MathFlow", charset="UTF-8"','Cache-Control':'no-store'});res.end('Authentication required');return;}
+ if(auth&&await auth.handle(req,res,path))return;
+ const user=auth?.getUser(req);
+ if(auth?.enabled&&!user&&path!=='/login.css'){if(path?.startsWith('/api/')){send(res,401,{error:'Войдите через Google повторно.'});}else{res.writeHead(303,{'Location':'/login','Cache-Control':'no-store'});res.end();}return;}
+ if(auth&&!auth.enabled&&!authorized(req)){res.writeHead(401,{'WWW-Authenticate':'Basic realm="MathFlow", charset="UTF-8"','Cache-Control':'no-store'});res.end('Authentication required');return;}
 
- if(path==='/api/ink/status'&&req.method==='GET'){send(res,200,{configured:configured(),desktop,...(desktop?{model:desktopModel(),resourceMode}: {})});return;}
+ if(path==='/api/ink/status'&&req.method==='GET'){send(res,200,{configured:configured(),desktop,...(desktop?{model:desktopModel(),resourceMode,busy}: {})});return;}
  if(['/api/ink/recognize','/api/ink/recognize-photo','/api/ink/preview','/api/ink/word','/api/ink/word-all','/api/ink/recognize-text'].includes(path)&&req.method==='POST'){
   if(!origins.has(req.headers.origin)||req.headers['content-type']?.split(';')[0].trim()!=='application/json'){send(res,403,{error:'Запрос разрешён только с адреса MathFlow.'});return;}
   if(busy){send(res,429,{error:'Дождитесь окончания текущей операции.'});return;}
@@ -107,5 +115,7 @@ createServer(async(req,res)=>{
  }
  if(req.method==='GET'&&(path==='/'||path==='/page')){res.writeHead(302,{'Location':path==='/page'?'/ink#photo':'/ink','Cache-Control':'no-store'});res.end();return;}
  const file=files[path];if(req.method!=='GET'||!Array.isArray(file)){res.writeHead(404);res.end('Not found');return;}
- try{let body=await readFile(new URL('./public/'+file[0],import.meta.url));if(file[1].startsWith('text/html')){if(user)body=auth.decorate(body.toString('utf8'),user);if(desktop)body=body.toString('utf8').replaceAll('Изображение обрабатывается сервером MathFlow.','Изображение обрабатывается на вашем компьютере.').replaceAll('Распознавание выполняется на процессоре сервера MathFlow.','Распознавание выполняется на вашем компьютере.');}res.writeHead(200,{'Content-Type':file[1],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(body);}catch{res.writeHead(500);res.end('Build missing. Run npm run build.');}
-}).listen(port,host,()=>console.log(`MathFlow: http://${host}:${port}/ink`));
+ try{let body=await readFile(new URL('./public/'+file[0],import.meta.url));if(file[1].startsWith('text/html')){if(user)body=auth.decorate(body.toString('utf8'),user);if(desktop)body=body.toString('utf8').replaceAll('Изображение обрабатывается сервером MathFlow.','Изображение обрабатывается на вашем компьютере.').replaceAll('Распознавание выполняется на процессоре сервера MathFlow.','Распознавание выполняется на вашем компьютере.');}res.writeHead(200,{'Content-Type':file[1],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':desktop?"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'":"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(body);}catch{res.writeHead(500);res.end('Build missing. Run npm run build.');}
+});
+server.on('error',error=>{console.error('Local server listen failed:',error.code||error.message);process.exit(1);});
+server.listen(port,host,()=>console.log(`MathFlow: http://${host}:${port}/ink`));

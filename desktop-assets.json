@@ -1,0 +1,19 @@
+[
+  "ink.html",
+  "accessibility.css",
+  "ink.css",
+  "workspace.css",
+  "dist/accessibility.js",
+  "dist/account-storage.js",
+  "dist/export-client.js",
+  "dist/ink.js",
+  "dist/library-ui.js",
+  "dist/library.js",
+  "dist/mathml.js",
+  "dist/photo.js",
+  "dist/selection.js",
+  "dist/stabilize.js",
+  "dist/tour.js",
+  "dist/visual-editor.js",
+  "dist/visual-formula.js"
+]

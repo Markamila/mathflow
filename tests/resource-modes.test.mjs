@@ -20,13 +20,13 @@ async function withServer(t,mode,fn){
  if(probe.error?.code==='ENOENT'){t.skip('Python unavailable');return;}assert.equal(probe.status,0,probe.stderr);
  const folder=await mkdtemp(join(tmpdir(),'mathflow-resource-'));let child,exited;
  try{
-  for(const f of ['server.mjs','auth.mjs','recognition.mjs','model-progress.mjs'])await copyFile(join(root,f),join(folder,f));
+  for(const f of ['server.mjs','desktop-assets.json','recognition.mjs','model-progress.mjs'])await copyFile(join(root,f),join(folder,f));
   await writeFile(join(folder,'recognition_worker.py'),`import sys,json,os,time,base64\nfrom pathlib import Path\nfolder=Path(__file__).parent\n(folder/'pid').write_text(str(os.getpid()))\nfor line in sys.stdin:\n r=json.loads(line); a=r['action']\n with (folder/'actions').open('a') as f: f.write(str(os.getpid())+' '+a+'\\n')\n if a=='recognize':\n  (folder/'recognizing').touch()\n  end=time.monotonic()+12\n  while not (folder/'continue').exists() and time.monotonic()<end: time.sleep(.03)\n result={'ready':True} if a=='prepare-model' else {'latex':'x','seconds':1,'mathml':'<math/>'} if a=='recognize' else {'docx':base64.b64encode(b'test-docx').decode()} if a=='word' else {'mathml':'<math/>'}\n print('MATHFLOW:'+json.dumps({'id':r['id'],'result':result}),flush=True)\n`);
-  const port=await freePort(),token=randomBytes(32).toString('hex'),origin=`http://127.0.0.1:${port}`;
-  child=spawn(process.execPath,['server.mjs'],{cwd:folder,env:{...env,NODE_ENV:'test',MATHFLOW_IDLE_TEST_MS:'1200',MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,MATHFLOW_PYTHON:JSON.parse(probe.stdout.trim()),MATHFLOW_RESOURCE_MODE:mode,PORT:String(port)},stdio:['pipe','pipe','pipe'],windowsHide:true});
+  const port=await freePort(),token=randomBytes(32).toString('hex'),control=randomBytes(32).toString('hex'),origin=`http://127.0.0.1:${port}`;
+  child=spawn(process.execPath,['server.mjs'],{cwd:folder,env:{...env,NODE_ENV:'test',MATHFLOW_IDLE_TEST_MS:'1200',MATHFLOW_DESKTOP:'1',MATHFLOW_DESKTOP_TOKEN:token,MATHFLOW_CONTROL_TOKEN:control,MATHFLOW_PYTHON:JSON.parse(probe.stdout.trim()),MATHFLOW_RESOURCE_MODE:mode,PORT:String(port)},stdio:['pipe','pipe','pipe'],windowsHide:true});
   exited=once(child,'exit');exited.catch(()=>{});let log='';child.stderr.on('data',b=>log+=b);
   await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',b=>{out+=b;if(out.includes('MathFlow:'))resolve();});child.once('error',reject);child.once('exit',c=>reject(Error('server exit '+c+' '+log)));});
-  const headers={'X-MathFlow-Desktop':token,Origin:origin,'Content-Type':'application/json'};
+  const headers={'X-MathFlow-Desktop':token,'X-MathFlow-Control':control,Origin:origin,'Content-Type':'application/json'};
   const post=(path,body={})=>fetch(origin+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
   const state=async()=> (await (await fetch(origin+'/api/ink/status',{headers})).json()).model.state;
   const pid=async()=>Number(await readFile(join(folder,'pid'),'utf8'));
@@ -37,12 +37,12 @@ async function withServer(t,mode,fn){
 }
 const prepare='/api/desktop/prepare',unload='/api/desktop/unload';
 test('Economy starts without Python, exports while asleep, wakes on recognition and releases only after the request',{timeout:35000},async t=>withServer(t,'economy',async({folder,post,state,pid,actions,origin,headers})=>{
- assert.equal(await state(),'sleeping');assert.equal(existsSync(join(folder,'pid')),false);
+ assert.equal(await state(),'sleeping');assert.equal(existsSync(join(folder,'pid')),false);assert.equal((await (await fetch(origin+'/api/ink/status',{headers})).json()).busy,false);
  assert.equal((await fetch(origin+unload,{method:'POST'})).status,403);
  assert.equal(await (await post('/api/ink/word',{latex:'x'})).text(),'test-docx');assert.deepEqual(await actions(),['word']);assert.equal(await state(),'sleeping');
  const first=await pid();await waitFor(async()=>{try{process.kill(first,0);return false;}catch(e){return e.code==='ESRCH';}});assert.equal(await state(),'sleeping');
  const request=post('/api/ink/recognize',{width:10,height:10,strokes:[{x:[1,2],y:[1,2]}]});request.catch(()=>{});
- await waitFor(()=>existsSync(join(folder,'recognizing')));const active=await pid();assert.notEqual(active,first);
+ await waitFor(()=>existsSync(join(folder,'recognizing')));const active=await pid();assert.notEqual(active,first);assert.equal((await (await fetch(origin+'/api/ink/status',{headers})).json()).busy,true);
  assert.deepEqual(await actions(),['word','prepare-model','recognize']);await delay(1600);assert.doesNotThrow(()=>process.kill(active,0));assert.equal((await post(unload)).status,429);
  await writeFile(join(folder,'continue'),'');const r=await request;assert.equal(r.status,200);assert.equal((await r.json()).latex,'x');assert.equal(await state(),'ready');
  await waitFor(async()=>await state()==='sleeping');assert.throws(()=>process.kill(active,0),{code:'ESRCH'});
