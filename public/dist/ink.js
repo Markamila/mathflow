@@ -18,7 +18,7 @@ const activeStrokes = () => selection ? selectStrokes(strokes, selection) : stro
 let strokes = [], history = [], current = null, pointer = null, tool = 'pen', busy = false, configured = false;
 let version = 0, autoRunning = false, timer = null;
 let mode = 'ink';
-const modeInk = get('mode-ink'), modePhoto = get('mode-photo'), photoFile = get('photo-file'), photoRecognize = get('photo-recognize'), photoReset = get('photo-reset'), photoRemove = get('photo-remove'), photoPad = get('photo-pad');
+const modeInk = get('nav-ink'), modePhoto = get('nav-photo'), photoFile = get('photo-file'), photoRecognize = get('photo-recognize'), photoReset = get('photo-reset'), photoRemove = get('photo-remove'), photoPad = get('photo-pad');
 const photo = new PhotoInput(photoPad, () => { changed(); update(); }, () => mode === 'photo' && !busy && !photo.loading);
 function setMode(next) { if (busy || pointer !== null || photo.selecting || photo.loading || next === mode)
     return; mode = next; changed(); update(); }
@@ -93,7 +93,7 @@ function update() {
     unselect.disabled = locked() || !selection || pointer !== null;
     recognize.disabled = busy || !configured || !activeStrokes().length || pointer !== null;
     retry.disabled = recognize.disabled;
-    recognize.textContent = selection ? 'Распознать выделенное' : 'Распознать формулу';
+    recognize.setAttribute('aria-label', selection ? 'Распознать выделенную формулу' : 'Распознать формулу');
     get('selection-hint').textContent = selection ? `Выделено штрихов: ${activeStrokes().length}. Обведи формулу целиком.` : 'Одна формула — обычное распознавание. Несколько — выдели нужную прямоугольником целиком.';
     collect.disabled = busy || !latex.value.trim() || collection.length >= 50;
     wordAll.disabled = busy || !configured || !collection.length;
@@ -103,10 +103,6 @@ function update() {
     word.disabled = busy || !configured || !latex.value.trim();
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
     get('save-formula').disabled = busy || !latex.value.trim();
-    get('nav-ink').disabled = modeInk.disabled;
-    get('nav-photo').disabled = modePhoto.disabled;
-    get('nav-ink').setAttribute('aria-pressed', String(!photoMode));
-    get('nav-photo').setAttribute('aria-pressed', String(photoMode));
 }
 function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#f4f4f6' : '#1d1d1f'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
     ctx.lineWidth = s.width ?? 4;
@@ -324,7 +320,8 @@ else
     collectionStatus.textContent = 'Не удалось добавить формулу. Проверь длину LaTeX.'; };
 renderCollection();
 const library = new FormulaLibrary({ current: () => latex.value, busy: () => busy || pointer !== null || photo.selecting, load: (value) => { if (busy || pointer !== null || photo.selecting)
-        return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; get('formula-options').open = true; update(); get('result-card').scrollIntoView({ block: 'start' }); void request('preview'); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
+        return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; update(); const dialog = get('library-options'); if (dialog.open)
+        dialog.close(); void request('preview'); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
 collection = library.state.queue;
 renderCollection();
 document.addEventListener('mathflow-display-change', redraw);
@@ -343,21 +340,31 @@ get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
 update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
-function openLibrary(category = 'all') {
-    const panel = get('library-options');
-    panel.open = true;
+const libraryDialog = get('library-options');
+const settingsPanel = get('settings-panel');
+function openLibrary(category = 'all', focusTitle = false) {
     const filter = get('lib-mode');
     filter.value = category;
     filter.dispatchEvent(new Event('change'));
-    panel.scrollIntoView({ block: 'start' });
+    get('library-dialog-title').textContent = category === 'history' ? 'История распознавания' : 'Библиотека формул';
+    settingsPanel.open = false;
+    if (!libraryDialog.open)
+        libraryDialog.showModal();
+    if (focusTitle)
+        get('lib-title').focus({ preventScroll: true });
 }
-get('nav-ink').onclick = () => { setMode('ink'); get('input-card').scrollIntoView({ block: 'start' }); };
-get('nav-photo').onclick = () => { setMode('photo'); get('input-card').scrollIntoView({ block: 'start' }); };
+get('library-close').onclick = () => libraryDialog.close();
 get('nav-library').onclick = () => openLibrary('all');
 get('recent-all').onclick = () => openLibrary('all');
 get('nav-history').onclick = () => openLibrary('history');
 get('save-formula').onclick = () => { if (busy || !latex.value.trim())
-    return; openLibrary('all'); get('lib-title').focus(); };
+    return; openLibrary('all', true); };
+document.addEventListener('pointerdown', event => { if (settingsPanel.open && event.target instanceof Node && !settingsPanel.contains(event.target))
+    settingsPanel.open = false; });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && settingsPanel.open) {
+    settingsPanel.open = false;
+    settingsPanel.querySelector('summary')?.focus({ preventScroll: true });
+} });
 if (location.hash === '#photo' || location.hash === '#scan-tools')
     setMode('photo');
 if (location.hash === '#library' || location.hash === '#library-options')

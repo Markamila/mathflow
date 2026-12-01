@@ -1,4 +1,4 @@
-# MathFlow Desktop 2.0 — beta 2
+# MathFlow Desktop 2.0 — beta 3
 
 Единое рабочее пространство для распознавания рисунков и фото, исправления формул,
 библиотеки и экспорта Word. Отдельная настольная программа для Windows x64.
@@ -48,7 +48,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1
 NSIS-установщик через Electron. Выходной файл:
 
 ```
-desktop/release/MathFlow-Setup-2.0.0-beta.2.exe
+desktop/release/MathFlow-Setup-2.0.0-beta.3.exe
 ```
 
 Это имя ожидаемого файла, а не готовый установщик из архива. Веса моделей не

@@ -12,3 +12,18 @@ test('One instance of each display control in the single workspace',()=>{
  for(const id of ['settings-panel','interface-mode','display-size','display-contrast','theme'])assert.equal((html.match(new RegExp(`id="${id}"`,'g'))||[]).length,1,id);
  assert.match(html,/\/dist\/accessibility\.js/);
 });
+const css=readFileSync(new URL('../public/workspace.css',import.meta.url),'utf8');
+const ink=readFileSync(new URL('../src/ink.ts',import.meta.url),'utf8');
+test('Workspace shell explicitly overrides the shared body display and fixes sidebar to its own grid cell',()=>{
+ assert.match(css,/body\.ink-screen\.single-workspace\s*\{\s*display:grid;/);
+ assert.match(css,/body\.single-workspace>\.workspace-sidebar\s*\{grid-column:1;grid-row:2;/);
+ assert.match(css,/body\.ink-screen\.single-workspace>main\s*\{grid-column:2;grid-row:2;/);
+ assert.match(css,/scrollbar-gutter:stable/);
+});
+test('Navigation no longer forces page scrolling; history and library use a modal',()=>{
+ assert.doesNotMatch(ink,/scrollIntoView\s*\(|scrollTo\s*\(/);
+ assert.match(html,/<dialog[^>]*id="library-options"/);
+ assert.match(ink,/libraryDialog\.showModal\(\)/);
+ assert.match(ink,/focus\(\{preventScroll:true\}\)/);
+ assert.doesNotMatch(html,/id="mode-ink"|id="mode-photo"/);
+});
