@@ -1,31 +1,123 @@
-"""Build-time only: assemble an independent Windows Python runtime from the tested venv."""
+"""Prepare and verify a standalone Windows runtime for MathFlow Desktop."""
+import base64
+import io
+import json
 import os
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 STAGE = ROOT / 'desktop' / 'stage'
+CORE_FILES = ('server.mjs', 'auth.mjs', 'recognition.mjs', 'model-progress.mjs',
+              'recognition_worker.py', 'word_export.py')
+REQUIRED = ('paddle', 'paddleocr', 'paddlex', 'PIL', 'latex2mathml')
+IMPORT_PROBE = '''import importlib, pathlib, sys, importlib.metadata
+root = pathlib.Path(sys.executable).resolve().parent
+assert pathlib.Path(sys.prefix).resolve() == root, (sys.prefix, root)
+for name in ('paddle', 'paddleocr', 'paddlex', 'PIL', 'latex2mathml'):
+    module = importlib.import_module(name)
+    assert pathlib.Path(module.__file__).resolve().is_relative_to(root), (name, module.__file__)
+from paddleocr import FormulaRecognition
+print('Bundled imports OK:', sys.executable)
+'''
+
+
+def isolated_environment(runtime):
+    """Exclude development Python, Node and model settings from the smoke test."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
+        ('PYTHON', 'MATHFLOW_', 'PADDLE_PDX_', 'VIRTUAL_ENV', 'CONDA', 'GOOGLE_CLIENT_', 'NODE_OPTIONS'))}
+    windows = Path(env.get('SystemRoot', env.get('SYSTEMROOT', r'C:\Windows')))
+    # Windows native DLL loading must not rely on the developer's PATH.
+    for key in list(env):
+        if key.upper() == 'PATH':
+            del env[key]
+    env.update(PATH=os.pathsep.join(map(str, (runtime, runtime / 'DLLs', windows / 'System32', windows))),
+               PYTHONNOUSERSITE='1', PYTHONUTF8='1', PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK='True')
+    return env
+
+
+def verify_replies(output):
+    replies = {}
+    for line in output.splitlines():
+        if line.startswith('MATHFLOW:'):
+            reply = json.loads(line[len('MATHFLOW:'):])
+            if reply.get('error'):
+                raise RuntimeError(reply['error'])
+            if reply['id'] in replies:
+                raise RuntimeError('Duplicate worker reply')
+            replies[reply['id']] = reply['result']
+    if set(replies) != {'preview', 'word'}:
+        raise RuntimeError('Missing worker replies')
+    math = ElementTree.fromstring(replies['preview']['mathml'])
+    if not any(e.tag.endswith('}mfrac') for e in math.iter()):
+        raise RuntimeError('Preview did not contain the fraction')
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(replies['word']['docx'], validate=True))) as docx:
+        if docx.testzip() is not None:
+            raise RuntimeError('Corrupt Word archive')
+        document = ElementTree.fromstring(docx.read('word/document.xml'))
+        ns = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
+        if not any(e.tag == ns + 'oMath' for e in document.iter()):
+            raise RuntimeError('Word file does not contain editable math')
+        if not any(e.tag == ns + 'f' for e in document.iter()):
+            raise RuntimeError('Word file does not contain an editable fraction')
+
+
+def verify_bundle(bundle):
+    """Run with the copied Python, not the developer's venv. No weights downloaded."""
+    bundle = bundle.resolve()
+    runtime, core = bundle / 'python', bundle / 'core'
+    python = runtime / 'python.exe'
+    for file in [python, runtime / 'python312.dll', *[core / name for name in CORE_FILES], core / 'public' / 'dist' / 'ink.js']:
+        if not file.is_file():
+            raise RuntimeError(f'Missing bundled file: {file}')
+    env = isolated_environment(runtime)
+    requests = [{'id': action, 'action': action, 'latex': r'\frac{x^2+1}{x-3}'} for action in ('preview', 'word')]
+    payload = ''.join(json.dumps(request) + '\n' for request in requests)
+    # A different cwd catches accidentally relying on the development project.
+    with tempfile.TemporaryDirectory(prefix='mathflow-bundle-check-') as folder:
+        subprocess.run([str(python), '-I', '-c', IMPORT_PROBE], cwd=folder, env=env, check=True, timeout=180)
+        result = subprocess.run([str(python), '-s', '-B', '-u', str(core / 'recognition_worker.py')],
+                                cwd=folder, env=env, input=payload, encoding='utf-8', errors='replace',
+                                capture_output=True, timeout=120, check=True)
+        try:
+            verify_replies(result.stdout)
+        except Exception as exc:
+            raise RuntimeError(f'Bundled worker failed: {exc}\n{result.stderr[-4000:]}') from exc
+    print('Bundled worker: preview and editable Word fraction OK:', bundle)
 
 
 def main():
     if sys.platform != 'win32' or sys.version_info[:2] != (3, 12) or struct.calcsize('P') != 8:
         raise SystemExit('Run using 64-bit Python 3.12 on Windows.')
+    if len(sys.argv) == 3 and sys.argv[1] == '--verify':
+        verify_bundle(Path(sys.argv[2]))
+        return
+    if len(sys.argv) != 1:
+        raise SystemExit('Usage: stage.py [--verify resources-directory]')
     if sys.prefix == sys.base_prefix:
         raise SystemExit('Run with the project .venv Python, not the system Python.')
     base = Path(sys.base_prefix)
     packages = Path(sys.prefix) / 'Lib' / 'site-packages'
-    for required in ['paddle', 'paddleocr', 'paddlex', 'PIL', 'latex2mathml']:
+    for required in REQUIRED:
         if not (packages / required).exists():
-            raise SystemExit(f'Missing {required}; install requirements.txt in .venv first.')
+            raise SystemExit(f'Missing {required}; install the MathFlow dependencies in .venv first.')
     if not (base / 'python312.dll').exists() or not (base / 'Lib').is_dir():
         raise SystemExit('A full official CPython Windows installation is required for building.')
+    # Refuse external editable paths instead of silently producing a broken bundle.
+    for pth in packages.glob('*.pth'):
+        for line in pth.read_text(encoding='utf-8-sig', errors='replace').splitlines():
+            line = line.strip()
+            if '__editable__' in line or (line and not line.startswith(('#', 'import ')) and Path(line).is_absolute()):
+                raise SystemExit(f'Non-portable package in {pth.name}: {line}')
     if STAGE.exists():
         shutil.rmtree(STAGE)
-    runtime = STAGE / 'python'
-    core = STAGE / 'core'
+    runtime, core = STAGE / 'python', STAGE / 'core'
     runtime.mkdir(parents=True)
     core.mkdir()
     for item in base.iterdir():
@@ -34,24 +126,15 @@ def main():
     shutil.copytree(base / 'Lib', runtime / 'Lib', ignore=shutil.ignore_patterns('site-packages', '__pycache__'))
     shutil.copytree(base / 'DLLs', runtime / 'DLLs')
     shutil.copytree(packages, runtime / 'Lib' / 'site-packages', ignore=shutil.ignore_patterns('__pycache__'))
-    # Editable packages and absolute paths make a portable bundle non-reproducible.
-    for pth in (runtime / 'Lib' / 'site-packages').glob('*.pth'):
-        for line in pth.read_text(encoding='utf-8-sig', errors='replace').splitlines():
-            line = line.strip()
-            if line and not line.startswith(('#', 'import ')) and Path(line).is_absolute():
-                raise SystemExit(f'Non-portable path in {pth.name}: {line}')
-            if '__editable__' in line:
-                raise SystemExit(f'Editable package in {pth.name}; use a normal package install.')
-    for name in ('server.mjs', 'auth.mjs', 'recognition.mjs', 'model-progress.mjs', 'recognition_worker.py', 'word_export.py'):
+    for name in CORE_FILES:
         shutil.copy2(ROOT / name, core / name)
-    shutil.copytree(ROOT / 'public', core / 'public')
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('PYTHON')}
-    env.update(PYTHONHOME=str(runtime), PYTHONNOUSERSITE='1', PYTHONUTF8='1', PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK='True')
-    # Do not download weights during packaging. Verify imports from the staged runtime.
-    subprocess.run([str(runtime / 'python.exe'), '-c', 'import sys, pathlib; import paddle, paddleocr, paddlex, PIL, latex2mathml; print(sys.executable); assert pathlib.Path(paddle.__file__).is_relative_to(pathlib.Path(sys.prefix)); print("Bundled imports OK")'], cwd=core, env=env, check=True)
-    subprocess.run([str(runtime / 'python.exe'), '-m', 'py_compile', str(core / 'recognition_worker.py')], cwd=core, env=env, check=True)
-    with (STAGE / 'python-packages.txt').open('w', encoding='utf-8') as out:
-        subprocess.run([sys.executable, '-m', 'pip', 'freeze'], stdout=out, check=True, text=True)
+    # Only the compiled/public interface is needed; no root .env, model cache or personal files.
+    shutil.copytree(ROOT / 'public', core / 'public', ignore=shutil.ignore_patterns('.env*', '.git', '*.log', '__pycache__'))
+    verify_bundle(STAGE)
+    # Names and versions only: avoid pip freeze local file paths and credentials.
+    from importlib.metadata import distributions
+    inventory = sorted({f'{d.metadata["Name"]}=={d.version}' for d in distributions(path=[str(packages)]) if d.metadata['Name']}, key=str.lower)
+    (STAGE / 'python-packages.txt').write_text('\n'.join(inventory) + '\n', encoding='utf-8')
     print('Windows runtime staged successfully:', STAGE)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "mathflow-desktop",
-  "version": "2.0.0-beta.6",
+  "version": "2.0.0-rc.1",
   "description": "Локальное распознавание и редактирование математических формул",
   "author": "MathFlow",
   "private": true,
@@ -36,6 +36,10 @@
       {
         "from": "stage/python",
         "to": "python"
+      },
+      {
+        "from": "stage/python-packages.txt",
+        "to": "python-packages.txt"
       }
     ],
     "win": {
@@ -56,7 +60,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "MathFlow-Setup-${version}.${ext}"
+      "artifactName": "MathFlow-Setup-${version}.${ext}",
+      "shortcutName": "MathFlow"
     }
   }
 }
