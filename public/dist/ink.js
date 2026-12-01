@@ -102,7 +102,11 @@ function update() {
     copy.disabled = busy || !latex.value.trim();
     word.disabled = busy || !configured || !latex.value.trim();
     copyWord.disabled = busy || !mathmlValue || mathmlSource !== latex.value;
-    get('send-doc').disabled = busy || !latex.value.trim();
+    get('save-formula').disabled = busy || !latex.value.trim();
+    get('nav-ink').disabled = modeInk.disabled;
+    get('nav-photo').disabled = modePhoto.disabled;
+    get('nav-ink').setAttribute('aria-pressed', String(!photoMode));
+    get('nav-photo').setAttribute('aria-pressed', String(photoMode));
 }
 function redraw() { ctx.clearRect(0, 0, pad.width, pad.height); ctx.strokeStyle = document.documentElement.dataset.contrast === 'high' ? (document.documentElement.dataset.theme === 'dark' ? '#ffffff' : '#000000') : (document.documentElement.dataset.theme === 'dark' ? '#f4f4f6' : '#1d1d1f'); ctx.fillStyle = ctx.strokeStyle; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; for (const s of strokes) {
     ctx.lineWidth = s.width ?? 4;
@@ -211,14 +215,20 @@ async function request(action, automatic = false, variant = 'original') {
     try {
         const body = action === 'recognize' ? { width: pad.width, height: pad.height, strokes: activeStrokes(), variant } : action === 'recognize-photo' ? photo.payload() : { latex: latex.value };
         const res = await fetch('/api/ink/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        const data = await res.json();
+        let data;
+        try {
+            data = await res.json();
+        }
+        catch {
+            throw Error(`Сервер не вернул результат (HTTP ${res.status}). Повторите распознавание.`);
+        }
         if (!res.ok)
             throw Error(data.error || 'Ошибка сервера.');
         if (requestedVersion !== version)
             return;
         if (action !== 'preview') {
             latex.value = data.latex;
-            library.record(latex.value);
+            library.record(latex.value, typeof data.mathml === 'string' ? data.mathml : undefined);
         }
         mathmlValue = '';
         mathmlSource = '';
@@ -269,7 +279,7 @@ catch {
     status.textContent = 'Буфер обмена недоступен. Используй скачивание DOCX.';
 } };
 async function exportWord(all = false) { if (busy || !configured || (all ? !collection.length : !latex.value.trim()))
-    return; cancelAuto(); busy = true; update(); status.textContent = 'Создаём документ Word…'; collectionStatus.textContent = all ? 'Создаём документ…' : ''; try {
+    return; cancelAuto(); busy = true; update(); status.textContent = 'Подготавливаем файл Word…'; collectionStatus.textContent = all ? 'Создаём документ…' : ''; try {
     const res = await fetch(all ? '/api/ink/word-all' : '/api/ink/word', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(all ? { formulas: collection } : { latex: latex.value }) });
     if (!res.ok) {
         const error = await res.json();
@@ -314,7 +324,7 @@ else
     collectionStatus.textContent = 'Не удалось добавить формулу. Проверь длину LaTeX.'; };
 renderCollection();
 const library = new FormulaLibrary({ current: () => latex.value, busy: () => busy || pointer !== null || photo.selecting, load: (value) => { if (busy || pointer !== null || photo.selecting)
-        return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; get('formula-options').open = true; update(); latex.scrollIntoView({ block: 'center' }); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
+        return false; cancelAuto(); version++; mathmlSource = ''; mathmlValue = ''; latex.value = value; preview.textContent = 'Нажми «Обновить предпросмотр».'; get('formula-options').open = true; update(); get('result-card').scrollIntoView({ block: 'start' }); void request('preview'); return true; }, queueChanged: () => { collection = library.state.queue; renderCollection(); update(); } });
 collection = library.state.queue;
 renderCollection();
 document.addEventListener('mathflow-display-change', redraw);
@@ -333,12 +343,23 @@ get('thickness-value').textContent = thickness.value;
 auto.checked = pref('auto') === 'true';
 update();
 fetch('/api/ink/status').then(r => r.json()).then(r => { configured = r.configured === true; get('connection').textContent = configured ? 'Распознавание доступно' : 'Распознавание недоступно'; update(); }).catch(() => { get('connection').textContent = 'Сервер недоступен'; });
-get('send-doc').onclick = () => { if (busy || !latex.value.trim())
-    return; try {
-    sessionStorage.setItem(accountKey('mathflow-incoming-latex'), latex.value);
-    location.href = '/';
+function openLibrary(category = 'all') {
+    const panel = get('library-options');
+    panel.open = true;
+    const filter = get('lib-mode');
+    filter.value = category;
+    filter.dispatchEvent(new Event('change'));
+    panel.scrollIntoView({ block: 'start' });
 }
-catch {
-    status.textContent = 'Не удалось передать формулу. Скопируйте LaTeX.';
-} };
+get('nav-ink').onclick = () => { setMode('ink'); get('input-card').scrollIntoView({ block: 'start' }); };
+get('nav-photo').onclick = () => { setMode('photo'); get('input-card').scrollIntoView({ block: 'start' }); };
+get('nav-library').onclick = () => openLibrary('all');
+get('recent-all').onclick = () => openLibrary('all');
+get('nav-history').onclick = () => openLibrary('history');
+get('save-formula').onclick = () => { if (busy || !latex.value.trim())
+    return; openLibrary('all'); get('lib-title').focus(); };
+if (location.hash === '#photo' || location.hash === '#scan-tools')
+    setMode('photo');
+if (location.hash === '#library' || location.hash === '#library-options')
+    openLibrary('all');
 //# sourceMappingURL=ink.js.map

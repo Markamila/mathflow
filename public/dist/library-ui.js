@@ -7,6 +7,7 @@ export class FormulaLibrary {
     hooks;
     state = emptyLibrary();
     storageOK = true;
+    recentMath = new Map();
     selected = null;
     title = get('lib-title');
     folder = get('lib-folder');
@@ -64,7 +65,11 @@ export class FormulaLibrary {
         }
     } this.render(); }
     resetSelection() { this.selected = null; this.title.value = ''; this.folder.value = ''; this.save.textContent = 'Сохранить текущую формулу'; }
-    record(latex) { this.resetSelection(); try {
+    record(latex, mathml) { if (mathml) {
+        this.recentMath.set(latex.trim(), mathml);
+        if (this.recentMath.size > 20)
+            this.recentMath.delete(this.recentMath.keys().next().value);
+    } this.resetSelection(); try {
         const next = historyEntry(this.state, latex, crypto.randomUUID(), Date.now());
         if (next !== this.state)
             this.commit(next);
@@ -97,7 +102,44 @@ export class FormulaLibrary {
     } }
     queueRemove(index) { this.commit({ ...this.state, queue: this.state.queue.filter((_, i) => i !== index) }); this.hooks.queueChanged(); }
     button(label, fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; }
-    render() { const selectedFolder = this.folders.value; this.folders.replaceChildren(new Option('Все папки', '*'), new Option('Без папки', '')); for (const f of [...new Set(this.state.entries.map(e => e.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b)))
+    renderRecent() {
+        const list = get('recent-list');
+        if (!list)
+            return;
+        list.replaceChildren();
+        const entries = filterEntries(this.state, '', 'all', null).slice(0, 4);
+        for (const e of entries) {
+            const b = this.button('', () => { if (!this.hooks.load(e.latex))
+                return; this.selected = e.id; this.title.value = e.title; this.folder.value = e.folder; this.save.textContent = 'Обновить сохранённую формулу'; });
+            b.className = 'recent-entry';
+            b.setAttribute('aria-label', 'Открыть формулу: ' + (e.title || e.latex));
+            const formula = document.createElement('span');
+            formula.className = 'recent-expression';
+            const xml = this.recentMath.get(e.latex);
+            if (xml) {
+                try {
+                    formula.append(safeMathML(xml));
+                }
+                catch {
+                    formula.textContent = e.latex;
+                }
+            }
+            else
+                formula.textContent = e.latex;
+            const meta = document.createElement('span');
+            meta.className = 'recent-meta';
+            meta.textContent = (e.saved ? 'Сохранено · ' : '') + new Date(e.updatedAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+            b.append(formula, meta);
+            list.append(b);
+        }
+        if (!entries.length) {
+            const p = document.createElement('p');
+            p.className = 'hint';
+            p.textContent = 'Распознанные формулы появятся здесь.';
+            list.append(p);
+        }
+    }
+    render() { this.renderRecent(); const selectedFolder = this.folders.value; this.folders.replaceChildren(new Option('Все папки', '*'), new Option('Без папки', '')); for (const f of [...new Set(this.state.entries.map(e => e.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b)))
         this.folders.add(new Option(f, 'folder:' + f)); this.folders.value = Array.from(this.folders.options).some(o => o.value === selectedFolder) ? selectedFolder : '*'; const f = this.folders.value; const mode = this.mode.value; const entries = filterEntries(this.state, this.search.value, mode, f === '*' ? null : f === '' ? '' : f.slice(7)); this.list.replaceChildren(); get('lib-count').textContent = `${entries.length} из ${this.state.entries.length}`; for (const e of entries) {
         const item = document.createElement('article');
         item.className = 'lib-item';

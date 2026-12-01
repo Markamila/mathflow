@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const pages=['ink','index','page'].map(name=>readFileSync(new URL(`../public/${name}.html`,import.meta.url),'utf8'));
-const header=html=>html.match(/<header class="mf-header">.*?<\/header>/s)?.[0].replace(/ aria-current="page"/g,'');
-const settings=html=>html.match(/<div class="display-settings".*?<\/div>/s)?.[0];
-test('All workspace pages share the same navigation order and markup',()=>{
- assert.ok(header(pages[0]));for(const html of pages){assert.equal(header(html),header(pages[0]));assert.equal((html.match(/aria-current="page"/g)||[]).length,1);}
+const html=readFileSync(new URL('../public/ink.html',import.meta.url),'utf8');
+const menu=readFileSync(new URL('../desktop/main.cjs',import.meta.url),'utf8');
+test('Single workspace retains input, result, history and library without document editor',()=>{
+ for(const id of ['workspace','nav-ink','nav-photo','nav-library','nav-history','ink-panel','photo-panel','preview','recent-list','lib-list','word','word-all','save-formula'])assert.equal((html.match(new RegExp(`id="${id}"`,'g'))||[]).length,1,id);
+ assert.doesNotMatch(html,/id="send-doc"|id="new-doc"|href="\/page"|href="\/"/);
+ assert.doesNotMatch(menu,/label:'Документы'|label:'Сканирование'/);
 });
-test('All workspace pages share identical display and theme controls',()=>{
- assert.ok(settings(pages[0]));for(const html of pages){assert.equal(settings(html),settings(pages[0]));assert.equal((html.match(/id="theme"/g)||[]).length,1);assert.match(html,/\/dist\/accessibility\.js/);}
+test('One instance of each display control in the single workspace',()=>{
+ for(const id of ['settings-panel','interface-mode','display-size','display-contrast','theme'])assert.equal((html.match(new RegExp(`id="${id}"`,'g'))||[]).length,1,id);
+ assert.match(html,/\/dist\/accessibility\.js/);
 });

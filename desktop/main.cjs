@@ -41,13 +41,13 @@ function menu() {
   const items = Object.entries(models).map(([key,label]) => ({label,type:'radio',checked:key===model,click:async()=>{
     if (key===model) return;
     if (preparing) { await dialog.showMessageBox(win,{message:'Дождитесь окончания подготовки модели.'}); menu(); return; }
-    const result = await dialog.showMessageBox(win,{type:'question',message:'Сменить модель и перезапустить MathFlow?',detail:'Сохранённые документы останутся на компьютере. Завершите текущую работу перед перезапуском.',buttons:['Отмена','Перезапустить'],defaultId:0,cancelId:0});
+    const result = await dialog.showMessageBox(win,{type:'question',message:'Сменить модель и перезапустить MathFlow?',detail:'Сохранённые формулы останутся на компьютере. Завершите текущую работу перед перезапуском.',buttons:['Отмена','Перезапустить'],defaultId:0,cancelId:0});
     if (result.response!==1) {menu();return;}
     try {fs.writeFileSync(preferences(),JSON.stringify({model:key},null,2)); app.relaunch(); app.quit();} catch(e){showError('Не удалось сохранить настройки',e.message);menu();}
   }}));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {label:'MathFlow',submenu:[{label:'Рукописный ввод',click:()=>win.loadURL(ORIGIN+'/ink')},{label:'Документы',click:()=>win.loadURL(ORIGIN+'/')},{label:'Сканирование',click:()=>win.loadURL(ORIGIN+'/page')},{type:'separator'},{label:'Выход',role:'quit'}]},
-    {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()},{label:'Скачать модели текста (русский)',click:()=>prepare('prepare-text','ru')},{label:'Скачать модели текста (английский)',click:()=>prepare('prepare-text','en')}]},
+    {label:'MathFlow',submenu:[{label:'Рабочее пространство',click:()=>win.focus()},{type:'separator'},{label:'Выход',role:'quit'}]},
+    {label:'Распознавание',submenu:[...items,{type:'separator'},{label:'Подготовить выбранную модель',click:()=>prepare()}]},
     {label:'Вид',submenu:[{role:'resetZoom',label:'Исходный масштаб'},{role:'zoomIn',label:'Увеличить'},{role:'zoomOut',label:'Уменьшить'},{role:'togglefullscreen',label:'На весь экран'}]}
   ]));
 }

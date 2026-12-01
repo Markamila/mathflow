@@ -22,6 +22,8 @@ test('Desktop server: loopback, token required, no cloud login, preparation and 
  assert.equal((await fetch(origin+'/health',{headers:{'X-MathFlow-Desktop':'incorrect'}})).status,403);
  assert.deepEqual(await (await fetch(origin+'/health',{headers})).json(),{ok:true,desktopToken:token});
  const page=await fetch(origin+'/ink',{headers,redirect:'manual'});assert.equal(page.status,200);assert.match(await page.text(),/MathFlow/);
+ for(const [path,target] of [['/','/ink'],['/page','/ink#photo']]){const r=await fetch(origin+path,{headers,redirect:'manual'});assert.equal(r.status,302);assert.equal(r.headers.get('location'),target);}
+ assert.equal((await fetch(origin+'/api/ink/word-document',{method:'POST',headers:{...headers,Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,404);
  const prepare=body=>fetch(origin+'/api/desktop/prepare',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await prepare({action:'invalid'})).status,400);
  const r=await prepare({action:'prepare-model'});assert.equal(r.status,400);assert.match((await r.json()).error,/Python/);
